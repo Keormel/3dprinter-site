@@ -1,0 +1,33 @@
+# Local development / test infrastructure only (Postgres, Redis, MinIO as S3 stand-in).
+# Usage: docker compose -f docker-compose.dev.yml up -d
+name: printshop-dev
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: printshop
+      POSTGRES_PASSWORD: printshop_dev_password
+      POSTGRES_DB: printshop
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [pgdata-dev:/var/lib/postgresql/data, ./deploy/postgres-init:/docker-entrypoint-initdb.d:ro]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U printshop"]
+      interval: 5s
+      retries: 10
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["127.0.0.1:6379:6379"]
+  s3:
+    # RustFS: S3-compatible object storage used locally as a stand-in for Cloudflare R2.
+    # Buckets are created by `npm run storage:init`.
+    image: rustfs/rustfs:latest
+    command: ["/data"]
+    environment:
+      RUSTFS_ACCESS_KEY: s3_dev_access_key
+      RUSTFS_SECRET_KEY: s3_dev_secret_key
+    ports: ["127.0.0.1:9000:9000"]
+    volumes: [s3-dev:/data]
+volumes:
+  pgdata-dev:
+  s3-dev:
