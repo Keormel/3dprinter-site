@@ -18,7 +18,7 @@ export interface Profile {
 export interface ClientOrder {
   id: string;
   orderNumber: number;
-  source: 'WEBSITE' | 'TELEGRAM_WEB3';
+  source: 'WEBSITE' | 'TELEGRAM';
   status: OrderStatus;
   statusLabel: Label;
   createdAt: string;
@@ -36,34 +36,6 @@ export interface ClientOrder {
   files: { name: string; size: number }[];
   timeline: { status: OrderStatus; label: Label; state: 'done' | 'current' | 'pending' | 'skipped' }[];
   history: { status: OrderStatus; label: Label; at: string }[];
-}
-
-export interface Wallet {
-  address: `0x${string}`;
-  chainId: number;
-  isVerified: boolean;
-  verifiedAt: string | null;
-  linkedAt: string;
-}
-
-export interface Network {
-  chainId: number;
-  name: string;
-  testnet: boolean;
-  nativeCurrency: string;
-  explorerUrl: string;
-}
-
-export interface SiweNonce {
-  nonce: string;
-  domain: string;
-  uri: string;
-  version: '1';
-  statement: string;
-  chainIds: number[];
-  issuedAt: string;
-  expiresAt: string;
-  maxValiditySeconds: number;
 }
 
 export interface Paginated<T> {
@@ -141,9 +113,4 @@ export const api = {
   me: () => call<Profile>('GET', '/telegram/me').then((r) => r.data),
   orders: (page = 1) => call<ClientOrder[]>('GET', `/telegram/orders?page=${page}&pageSize=20`),
   order: (ref: string | number) => call<ClientOrder>('GET', `/telegram/orders/${encodeURIComponent(String(ref))}`).then((r) => r.data),
-  wallet: () => call<Wallet | null>('GET', '/web3/wallet').then((r) => r.data),
-  networks: () => raw<Network[]>('GET', '/web3/networks', undefined, false).then((r) => r.data),
-  siweNonce: () => call<SiweNonce>('POST', '/web3/auth/nonce').then((r) => r.data),
-  siweVerify: (message: string, signature: string) => call<Wallet>('POST', '/web3/auth/verify', { message, signature }).then((r) => r.data),
-  unlinkWallet: () => call<null>('DELETE', '/web3/wallet'),
 };

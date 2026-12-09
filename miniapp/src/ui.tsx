@@ -15,11 +15,7 @@ export function errorMessage(error: unknown): string {
     if (error.status === 429) return 'Too many requests. Please wait a minute and try again.';
     return error.message;
   }
-  if (error instanceof Error) {
-    const e = error as Error & { shortMessage?: string; name: string };
-    if (/UserRejected|rejected|denied/i.test(e.name + e.message)) return 'The request was cancelled in your wallet.';
-    return e.shortMessage ?? e.message;
-  }
+  if (error instanceof Error) return error.message;
   return 'Something went wrong.';
 }
 

@@ -40,7 +40,7 @@ export function OrdersPage() {
                   {o.items.length > 1 ? ` +${o.items.length - 1}` : ''}
                 </div>
                 <div className="muted small">
-                  {formatDate(o.createdAt)} · {o.source === 'TELEGRAM_WEB3' ? 'Telegram' : 'Website'}
+                  {formatDate(o.createdAt)} · {o.source === 'TELEGRAM' ? 'Telegram' : 'Website'}
                 </div>
               </button>
             </li>

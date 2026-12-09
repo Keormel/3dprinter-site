@@ -142,7 +142,7 @@ export function generateOpenApiDocument(serverUrl: string): ReturnType<OpenApiGe
         '**Prices** are not handled by the platform: orders carry no amounts.',
         '',
         '**Telegram Mini App:** `POST /telegram/auth/verify` with the signed `initData` returns a client session token for the',
-        '`/telegram/*` and `/web3/*` endpoints. Wallets are linked with SIWE (EIP-4361); no keys are ever requested.',
+        '`/telegram/*` endpoints (own orders and tracking only).',
         '',
         '**Auth:** `POST /auth/login` returns a short-lived access token (send as `Authorization: Bearer …`) and sets an',
         'HttpOnly refresh cookie. Call `POST /auth/refresh` with `credentials: "include"` and the `X-Requested-With` header to rotate it.',

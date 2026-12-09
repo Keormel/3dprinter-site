@@ -4,7 +4,7 @@ import { OrderItemInput, PrintQualityEnum } from './order-items.js';
 import { ORDER_STATUSES } from './order-status.js';
 
 export const OrderStatusEnum = z.enum(ORDER_STATUSES as [string, ...string[]]).openapi('OrderStatus');
-export const ORDER_SOURCES = ['WEBSITE', 'TELEGRAM_WEB3'] as const;
+export const ORDER_SOURCES = ['WEBSITE', 'TELEGRAM'] as const;
 export const OrderSourceEnum = z.enum(ORDER_SOURCES).openapi('OrderSource');
 
 /** Strips control characters (except newlines/tabs) from free text. */
@@ -98,7 +98,7 @@ export const OrderListQuery = z
     pageSize: z.coerce.number().int().min(1).max(100).default(20),
     search: z.string().trim().max(200).optional().openapi({ description: 'Order number (1024 or #1024), client name, e-mail or phone' }),
     status: csvEnum(ORDER_STATUSES).optional().openapi({ type: 'string', description: 'One or more statuses, comma-separated', example: 'NEW,REVIEWING' }),
-    source: csvEnum(ORDER_SOURCES).optional().openapi({ type: 'string', example: 'TELEGRAM_WEB3' }),
+    source: csvEnum(ORDER_SOURCES).optional().openapi({ type: 'string', example: 'TELEGRAM' }),
     clientId: z.uuid().optional(),
     materialId: z.string().max(64).optional().openapi({ description: 'Material UUID or slug' }),
     dateFrom: z.iso.datetime({ offset: true }).or(z.iso.date()).optional(),
@@ -129,9 +129,7 @@ export const HistoryEntry = z
 export const OrderDetail = z
   .object({
     id: z.uuid(), orderNumber: z.number().int(), status: OrderStatusEnum, source: OrderSourceEnum,
-    telegramUserId: z.string().nullable().openapi({ description: 'Telegram account of TELEGRAM_WEB3 orders' }),
-    wallet: z.object({ address: z.string(), chainId: z.number().int(), verifiedAt: z.iso.datetime().nullable() }).nullable()
-      .openapi({ description: 'Verified wallet linked to the client (Telegram clients)' }),
+    telegramUserId: z.string().nullable().openapi({ description: 'Telegram account of TELEGRAM orders' }),
     customerComment: z.string().nullable(), adminComment: z.string().nullable(),
     completedAt: z.iso.datetime().nullable(),
     createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(),

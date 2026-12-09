@@ -112,7 +112,6 @@ export async function getOrderDetail(id: string, viewerRole?: Parameters<typeof 
       client: {
         select: {
           id: true, name: true, email: true, phone: true, telegramUsername: true,
-          wallet: { select: { address: true, chainId: true, verifiedAt: true, isVerified: true } },
         },
       },
       items: true,
@@ -129,9 +128,6 @@ export async function getOrderDetail(id: string, viewerRole?: Parameters<typeof 
     status: o.status,
     source: o.source,
     telegramUserId: o.telegramUserId?.toString() ?? null,
-    wallet: o.client.wallet?.isVerified
-      ? { address: o.client.wallet.address, chainId: o.client.wallet.chainId, verifiedAt: o.client.wallet.verifiedAt }
-      : null,
     customerComment: o.customerComment,
     adminComment: o.adminComment,
     completedAt: o.completedAt,

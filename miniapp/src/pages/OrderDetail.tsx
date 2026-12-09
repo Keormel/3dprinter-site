@@ -17,7 +17,7 @@ export function OrderDetailPage({ orderRef }: { orderRef: string }) {
         <h1 className="page-title mono">#{o.orderNumber}</h1>
         <span className={`badge badge-${STATUS_TONE[o.status]}`}>{o.statusLabel.en}</span>
       </div>
-      <p className="muted small">Created {formatDate(o.createdAt)} · via {o.source === 'TELEGRAM_WEB3' ? 'Telegram' : 'Website'}</p>
+      <p className="muted small">Created {formatDate(o.createdAt)} · via {o.source === 'TELEGRAM' ? 'Telegram' : 'Website'}</p>
 
       <div className="card">
         <h2 className="card-title">Tracking</h2>

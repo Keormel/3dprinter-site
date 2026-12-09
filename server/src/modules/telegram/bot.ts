@@ -20,7 +20,7 @@ import { escapeHtml, formatContact, formatOrderDetails, orderKeyboard, SOURCE_LA
 /**
  * One Telegram bot for everything:
  *  - admins (TELEGRAM_ADMIN_IDS): order notifications, order management, statistics;
- *  - clients (everyone else, private chats): menu, ordering, My Orders, tracking, wallet.
+ *  - clients (everyone else, private chats): menu, ordering, My Orders, tracking.
  * All order changes go through the same services as the REST API, so validation,
  * status history, audit log and dashboard real-time updates are identical.
  */
@@ -37,7 +37,7 @@ export interface BotOptions {
 }
 
 const orderInclude = {
-  client: { include: { wallet: true } },
+  client: true,
   items: true,
   files: { where: { status: 'UPLOADED' as const } },
 };
@@ -279,7 +279,7 @@ export function createBot(token: string, options: BotOptions): Bot<BotContext> {
     }
   });
 
-  // ── Client side (private chats): menu, ordering flow, files, wallet ──
+  // ── Client side (private chats): menu, ordering flow, files ──
   handlers.use(createCommerceComposer({ downloadFile: options.downloadFile ?? botApiDownloader(bot, token) }));
 
   // ── Fallback for admins outside a client dialogue ──

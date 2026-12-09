@@ -118,7 +118,7 @@ async function buildMessage(notificationId: string): Promise<{ text: string; key
     include: {
       order: {
         include: {
-          client: { include: { wallet: true } },
+          client: true,
           items: true,
           files: { where: { status: 'UPLOADED' } },
           statusHistory: { select: { newStatus: true } },

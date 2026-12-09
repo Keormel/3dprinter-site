@@ -32,7 +32,7 @@ enum OrderStatus {
 /// Channel the order was placed through.
 enum OrderSource {
   WEBSITE
-  TELEGRAM_WEB3
+  TELEGRAM
 }
 
 enum PrintQuality {
@@ -156,7 +156,6 @@ model Client {
 
   orders       Order[]
   telegramUser TelegramUser?
-  wallet       Wallet?
 
   @@index([name])
   @@index([phone])
@@ -171,7 +170,7 @@ model Order {
   trackingTokenHash String      @unique
   clientId          String      @db.Uuid
   source            OrderSource @default(WEBSITE)
-  /// Telegram account that placed the order (TELEGRAM_WEB3 orders). Ownership check for "My Orders".
+  /// Telegram account that placed the order (TELEGRAM orders). Ownership check for "My Orders".
   telegramUserId    BigInt?
   status            OrderStatus @default(NEW)
   customerComment   String?
@@ -371,7 +370,7 @@ model TelegramDelivery {
   @@map("telegram_deliveries")
 }
 
-// ───────────────────────────── Telegram clients & Web3 wallets ─────────────────────────────
+// ───────────────────────────── Telegram clients ─────────────────────────────────────────────
 
 /// A Telegram account that uses the bot / Mini App as a client. One Telegram user ↔ one client profile.
 model TelegramUser {
@@ -408,23 +407,6 @@ model TelegramSession {
 
   @@index([expiresAt])
   @@map("telegram_sessions")
-}
-
-/// EVM wallet linked to a client after SIWE (EIP-4361) signature verification. No keys are ever stored.
-model Wallet {
-  id         String    @id @default(uuid()) @db.Uuid
-  clientId   String    @unique @db.Uuid
-  /// EIP-55 checksummed address. One address can belong to one client only.
-  address    String    @unique
-  chainId    Int
-  isVerified Boolean   @default(false)
-  verifiedAt DateTime?
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
-
-  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
-
-  @@map("wallets")
 }
 
 // ───────────────────────────── Settings & infrastructure ─────────────────────────────

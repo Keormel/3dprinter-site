@@ -1,6 +1,5 @@
 import { InlineKeyboard } from 'grammy';
 import type { OrderSource, OrderStatus } from '../../generated/prisma/enums.js';
-import { networkName } from '../web3/networks.js';
 
 /**
  * Telegram message formatting for admins (HTML parse mode). Every value that originates
@@ -25,7 +24,7 @@ export const STATUS_LABELS: Record<OrderStatus, string> = {
 
 export const SOURCE_LABELS: Record<OrderSource, string> = {
   WEBSITE: 'Website',
-  TELEGRAM_WEB3: 'Telegram',
+  TELEGRAM: 'Telegram',
 };
 
 export interface OrderForMessage {
@@ -40,7 +39,6 @@ export interface OrderForMessage {
     email: string | null;
     phone: string | null;
     telegramUsername: string | null;
-    wallet?: { address: string; chainId: number; isVerified: boolean } | null;
   };
   items: {
     materialNameSnapshot: string;
@@ -68,11 +66,6 @@ export function fileSize(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
-/** 0x1234…5678 */
-export function shortAddress(address: string): string {
-  return `${address.slice(0, 6)}…${address.slice(-4)}`;
-}
-
 function printDetails(order: OrderForMessage): string[] {
   return order.items.flatMap((item, i) => [
     ...(order.items.length > 1 ? [`<b>Item ${i + 1}</b>`] : []),
@@ -89,26 +82,19 @@ function telegramLine(order: OrderForMessage): string | null {
   return handle ? `Telegram: ${handle}` : null;
 }
 
-function walletLine(order: OrderForMessage): string | null {
-  if (order.source !== 'TELEGRAM_WEB3') return null;
-  const w = order.client.wallet;
-  if (!w?.isVerified) return 'Wallet: not linked';
-  return `Wallet: <code>${escapeHtml(shortAddress(w.address))}</code> (${escapeHtml(networkName(w.chainId))}, verified)`;
-}
-
 function clientLines(order: OrderForMessage): string[] {
   return [
     `Name: ${escapeHtml(order.client.name)}`,
     ...(order.client.email ? [`Email: ${escapeHtml(order.client.email)}`] : []),
     ...(order.client.phone ? [`Phone: ${escapeHtml(order.client.phone)}`] : []),
-    ...[telegramLine(order), walletLine(order)].filter((l): l is string => Boolean(l)),
+    ...[telegramLine(order)].filter((l): l is string => Boolean(l)),
   ];
 }
 
 export function formatNewOrderMessage(order: OrderForMessage, timeZone?: string): string {
-  const header = order.source === 'TELEGRAM_WEB3'
-    ? [`💎 <b>NEW WEB3 ORDER #${order.orderNumber}</b>`, 'Source: Telegram (TELEGRAM_WEB3)']
-    : [`🌐 <b>NEW WEBSITE ORDER #${order.orderNumber}</b>`, 'Source: Website (WEBSITE)'];
+  const header = order.source === 'TELEGRAM'
+    ? [`✈️ <b>NEW TELEGRAM ORDER #${order.orderNumber}</b>`, 'Source: Telegram bot']
+    : [`🌐 <b>NEW WEBSITE ORDER #${order.orderNumber}</b>`, 'Source: Website'];
   const lines = [
     ...header,
     '',

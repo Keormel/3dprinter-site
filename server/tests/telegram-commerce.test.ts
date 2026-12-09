@@ -53,7 +53,8 @@ describe('Telegram client menu', () => {
     await b.text('/start', CLIENT_ID);
     expect(b.lastReply()).toContain('Welcome to <b>Print Lab</b>');
     expect(b.lastReply()).toContain('Turn your ideas into physical objects.');
-    expect(b.lastButtons().map((x) => x.callback_data)).toEqual(['m:order', 'm:orders', 'm:wallet', 'm:about', 'm:support']);
+    expect(b.lastButtons().map((x) => x.callback_data)).toEqual(['m:order', 'm:orders', 'm:about', 'm:support']);
+    expect(b.lastReply()).not.toMatch(/wallet|web3|crypto/i);
     // The Telegram account got exactly one client profile.
     const user = await prisma.telegramUser.findUniqueOrThrow({ where: { telegramUserId: BigInt(CLIENT_ID) }, include: { client: true } });
     expect(user.client).toMatchObject({ name: 'Alex', email: null, telegramUsername: `u${CLIENT_ID}` });
@@ -76,7 +77,7 @@ describe('Telegram client menu', () => {
 });
 
 describe('Telegram ordering flow', () => {
-  it('creates an order in the shared orders table with source TELEGRAM_WEB3 and notifies admins', async () => {
+  it('creates an order in the shared orders table with source TELEGRAM and notifies admins', async () => {
     const b = setupBot({ files });
     await walkToReview(b);
     const summary = b.lastReply();
@@ -98,7 +99,7 @@ describe('Telegram ordering flow', () => {
       where: { orderNumber: 1001 },
       include: { client: true, items: true, files: true, statusHistory: true, notifications: true },
     });
-    expect(order).toMatchObject({ source: 'TELEGRAM_WEB3', telegramUserId: BigInt(CLIENT_ID), status: 'NEW', customerComment: 'Please make it <b>sturdy</b>' });
+    expect(order).toMatchObject({ source: 'TELEGRAM', telegramUserId: BigInt(CLIENT_ID), status: 'NEW', customerComment: 'Please make it <b>sturdy</b>' });
     expect(order.client).toMatchObject({ name: 'Alex', email: 'alex.tg@example.com', phone: '+37360111222' });
     expect(order.items[0]).toMatchObject({
       materialNameSnapshot: 'PETG', color: 'white', quantity: 2, printQuality: 'HIGH', infillPercentage: 40,
@@ -114,16 +115,17 @@ describe('Telegram ordering flow', () => {
     const sender: TelegramSender = { async sendMessage(chatId, text) { sent.push({ chatId: String(chatId), text }); return { message_id: 1 }; } };
     await deliverNotification(order.notifications[0]!.id, sender);
     expect(sent.map((s) => s.chatId).sort()).toEqual(['111111', '222222']);
-    expect(sent[0]!.text).toContain('💎 <b>NEW WEB3 ORDER #1001</b>');
+    expect(sent[0]!.text).toContain('✈️ <b>NEW TELEGRAM ORDER #1001</b>');
+    expect(sent[0]!.text).toContain('Source: Telegram bot');
     expect(sent[0]!.text).toContain(`Telegram: @u${CLIENT_ID} (ID <code>${CLIENT_ID}</code>)`);
-    expect(sent[0]!.text).toContain('Wallet: not linked');
+    expect(sent[0]!.text).not.toMatch(/wallet|web3/i);
 
     // Admins see it in the same dashboard list.
     const t = await tokens();
-    const list = await request(getApp()).get('/api/v1/admin/orders?source=TELEGRAM_WEB3').set({ Authorization: `Bearer ${t.manager}` });
+    const list = await request(getApp()).get('/api/v1/admin/orders?source=TELEGRAM').set({ Authorization: `Bearer ${t.manager}` });
     expect(list.body.data.map((o: { orderNumber: number }) => o.orderNumber)).toEqual([1001]);
     const detail = await request(getApp()).get(`/api/v1/admin/orders/${order.id}`).set({ Authorization: `Bearer ${t.manager}` });
-    expect(detail.body.data).toMatchObject({ source: 'TELEGRAM_WEB3', telegramUserId: String(CLIENT_ID) });
+    expect(detail.body.data).toMatchObject({ source: 'TELEGRAM', telegramUserId: String(CLIENT_ID) });
   });
 
   it('rejects stale or replayed buttons and never submits twice', async () => {
@@ -277,27 +279,5 @@ describe('My Orders and tracking', () => {
     const website = await prisma.order.findUniqueOrThrow({ where: { orderNumber: 1002 } });
     await b.press('o:a:1002', ADMIN_ID);
     expect(await prisma.notification.count({ where: { orderId: website.id, type: 'CLIENT_ORDER_STATUS' } })).toBe(0);
-  });
-});
-
-describe('My Wallet in the bot', () => {
-  it('offers the Mini App to connect a wallet and lets the user disconnect it', async () => {
-    const b = setupBot();
-    await b.press('m:wallet', CLIENT_ID);
-    expect(b.lastReply()).toContain('No wallet linked');
-    expect(b.lastReply()).toContain('never ask for your seed phrase');
-    expect(b.lastButtons()[0]).toMatchObject({ text: '🪙 Connect Wallet', web_app: { url: 'https://miniapp.test.local/#/wallet' } });
-
-    const user = await prisma.telegramUser.findUniqueOrThrow({ where: { telegramUserId: BigInt(CLIENT_ID) } });
-    await prisma.wallet.create({ data: { clientId: user.clientId, address: '0x52908400098527886E0F7030069857D2E4169EE7', chainId: 8453, isVerified: true, verifiedAt: new Date() } });
-    await b.press('m:wallet', CLIENT_ID);
-    expect(b.lastReply()).toContain('0x52908400098527886E0F7030069857D2E4169EE7');
-    expect(b.lastReply()).toContain('Network: Base');
-    expect(b.lastButtons().map((x) => x.text)).toContain('🔁 Change Wallet');
-    await b.press('m:wdc', CLIENT_ID);
-    await b.press('m:wdcc', CLIENT_ID);
-    expect(b.replies().join('\n')).toContain('Wallet disconnected');
-    expect(await prisma.wallet.count()).toBe(0);
-    expect(await prisma.auditLog.count({ where: { action: 'wallet.unlink' } })).toBe(1);
   });
 });

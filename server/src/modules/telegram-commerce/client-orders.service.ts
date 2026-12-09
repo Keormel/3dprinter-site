@@ -10,7 +10,7 @@ import { getTelegramUser } from './telegram-users.service.js';
 /**
  * Orders placed by Telegram clients (bot dialogue or Mini App). They go through the same
  * placeOrder() as website orders — one orders table, one admin dashboard — with
- * source = TELEGRAM_WEB3 and the Telegram account recorded for ownership checks.
+ * source = TELEGRAM and the Telegram account recorded for ownership checks.
  */
 export async function createTelegramOrder(input: {
   telegramUserId: bigint;
@@ -23,7 +23,7 @@ export async function createTelegramOrder(input: {
   if (!user) throw Errors.notFound('TELEGRAM_USER_NOT_FOUND', 'Telegram user not found');
   const tg = input.telegramUserId.toString();
   return placeOrder({
-    owner: { source: 'TELEGRAM_WEB3', clientId: user.clientId, telegramUserId: input.telegramUserId, clientName: user.client.name },
+    owner: { source: 'TELEGRAM', clientId: user.clientId, telegramUserId: input.telegramUserId, clientName: user.client.name },
     items: input.items,
     files: input.files,
     comment: input.comment,

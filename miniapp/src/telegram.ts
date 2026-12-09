@@ -55,8 +55,7 @@ export function initTelegram(): void {
 }
 
 /**
- * Wallet SDKs open deep links / universal links with window.open, which Telegram's webviews block.
- * Route them through the Telegram API instead so "Open in wallet" buttons work inside Telegram.
+ * window.open is blocked in some Telegram webviews; route external links through the Telegram API.
  */
 function installOpenShim(): void {
   if (!tg || !insideTelegram) return;

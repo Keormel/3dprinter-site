@@ -3,7 +3,6 @@ import { useEffect } from 'react';
 import { signIn } from './api';
 import { OrderDetailPage } from './pages/OrderDetail';
 import { OrdersPage } from './pages/Orders';
-import { WalletPage } from './pages/Wallet';
 import { navigate, useRoute } from './router';
 import { insideTelegram, tg } from './telegram';
 import { ErrorState, Loading } from './ui';
@@ -37,21 +36,12 @@ export function App() {
           <Loading />
         ) : auth.isError ? (
           <ErrorState error={auth.error} retry={insideTelegram ? () => auth.refetch() : undefined} />
-        ) : route.name === 'wallet' ? (
-          <WalletPage />
         ) : route.name === 'order' ? (
           <OrderDetailPage orderRef={route.ref} />
         ) : (
           <OrdersPage />
         )}
       </main>
-
-      {auth.isSuccess ? (
-        <nav className="tabbar" aria-label="Sections">
-          <a href="#/orders" className={route.name !== 'wallet' ? 'active' : ''}>📦 My Orders</a>
-          <a href="#/wallet" className={route.name === 'wallet' ? 'active' : ''}>🪙 Wallet</a>
-        </nav>
-      ) : null}
     </div>
   );
 }

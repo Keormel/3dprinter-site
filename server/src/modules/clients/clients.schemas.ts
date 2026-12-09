@@ -14,7 +14,6 @@ export const ClientSchema = z
     createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(),
     orderCount: z.number().int(), lastOrderAt: z.iso.datetime().nullable(),
     telegramUserId: z.string().nullable().openapi({ description: 'Linked Telegram account (Telegram clients)' }),
-    wallet: z.object({ address: z.string(), chainId: z.number().int(), verifiedAt: z.iso.datetime().nullable() }).nullable(),
   })
   .openapi('Client');
 

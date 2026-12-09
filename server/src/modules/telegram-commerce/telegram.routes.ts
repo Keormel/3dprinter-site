@@ -77,7 +77,7 @@ doc({
 doc({
   method: 'post', path: '/api/v1/telegram/orders', tag, auth: 'miniapp', headers: IdempotencyHeaders,
   summary: 'Create an order from the Mini App',
-  description: 'Same order pipeline as the website (`source = TELEGRAM_WEB3`). Files are uploaded with /uploads/presign + /uploads/confirm. '
+  description: 'Same order pipeline as the website (`source = TELEGRAM`). Files are uploaded with /uploads/presign + /uploads/confirm. '
     + 'Idempotent per Telegram user and `Idempotency-Key`.',
   body: TelegramOrderBody, response: CreateOrderResponse, status: 201, errors: [404, 409, 422, 503],
 });

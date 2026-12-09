@@ -112,19 +112,18 @@ describe('Telegram helpers', () => {
     expect(msg).not.toContain('<script>');
     expect(msg).not.toContain('<a href');
 
-    const web3 = formatNewOrderMessage({
-      orderNumber: 1025, status: 'NEW', source: 'TELEGRAM_WEB3', telegramUserId: 123456789n,
+    const tgOrder = formatNewOrderMessage({
+      orderNumber: 1025, status: 'NEW', source: 'TELEGRAM', telegramUserId: 123456789n,
       customerComment: null, createdAt: new Date('2026-12-09T10:00:00Z'),
       client: {
         name: 'Alex', email: null, phone: null, telegramUsername: 'alex_print',
-        wallet: { address: '0x1234567890abcdef1234567890abcdef12345678', chainId: 8453, isVerified: true },
       },
       items: [{ materialNameSnapshot: 'PETG', color: 'white', quantity: 3, printQuality: 'STANDARD', layerHeight: '0.2', infillPercentage: 20 }],
       files: [],
     });
-    expect(web3).toContain('💎 <b>NEW WEB3 ORDER #1025</b>');
-    expect(web3).toContain('Telegram: @alex_print (ID <code>123456789</code>)');
-    expect(web3).toContain('Wallet: <code>0x1234…5678</code> (Base, verified)');
+    expect(tgOrder).toContain('✈️ <b>NEW TELEGRAM ORDER #1025</b>');
+    expect(tgOrder).toContain('Telegram: @alex_print (ID <code>123456789</code>)');
+    expect(tgOrder).not.toMatch(/wallet/i);
   });
   it('classifies Telegram errors and computes backoff', () => {
     expect(classifyTelegramError({ error_code: 403, description: 'Forbidden: bot was blocked by the user' })).toBe('permanent');

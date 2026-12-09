@@ -2,14 +2,12 @@ import { useEffect, useState } from 'react';
 
 export type Route =
   | { name: 'orders' }
-  | { name: 'order'; ref: string }
-  | { name: 'wallet' };
+  | { name: 'order'; ref: string };
 
 export function parseHash(hash: string): Route {
   const path = hash.replace(/^#/, '') || '/';
   const order = /^\/orders\/(\d{1,9})\/?$/.exec(path);
   if (order) return { name: 'order', ref: order[1]! };
-  if (path.startsWith('/wallet')) return { name: 'wallet' };
   return { name: 'orders' };
 }
 

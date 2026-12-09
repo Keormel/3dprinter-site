@@ -39,5 +39,4 @@ export const rateLimits = {
   presign: () => limiter('presign', 60 * 60_000, 60),
   tracking: () => limiter('tracking', 60_000, 60),
   telegramAuth: () => limiter('telegram-auth', 60_000, 30),
-  web3Auth: () => limiter('web3-auth', 10 * 60_000, 30),
 };

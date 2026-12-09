@@ -3,8 +3,7 @@ import { miniAppUrl } from '../../config/env.js';
 import type { OrderStatus } from '../../generated/prisma/enums.js';
 import { buildTimeline, PUBLIC_STATUS_LABELS } from '../orders/order-status.js';
 import { QUALITY_LAYER_HEIGHT, POST_PROCESSING_OPTIONS } from '../orders/order-items.js';
-import { escapeHtml, fileSize, formatDate, shortAddress } from '../telegram/format.js';
-import { networkName } from '../web3/networks.js';
+import { escapeHtml, fileSize, formatDate } from '../telegram/format.js';
 import type { ClientOrder } from './client-orders.service.js';
 import type { DraftData } from './session.service.js';
 
@@ -42,7 +41,6 @@ export function mainMenuKeyboard(): InlineKeyboard {
     .text('🖨 Order 3D Print', 'm:order')
     .row()
     .text('📦 My Orders', 'm:orders')
-    .text('💳 My Wallet', 'm:wallet')
     .row()
     .text('ℹ️ About', 'm:about')
     .text('💬 Support', 'm:support');
@@ -113,27 +111,6 @@ export function formatOrderList(orders: ClientOrder[], total: number, timeZone?:
     return `<b>#${o.orderNumber}</b> · ${formatDate(o.createdAt, timeZone)} · ${what} · ${escapeHtml(o.statusLabel.en)}`;
   });
   return ['📦 <b>My Orders</b>', '', ...lines, ...(total > orders.length ? ['', `Showing the latest ${orders.length} of ${total}.`] : [])].join('\n');
-}
-
-export function formatWallet(wallet: { address: string; chainId: number; verifiedAt: Date | null } | null): string {
-  if (!wallet) {
-    return [
-      '💳 <b>My Wallet</b>',
-      '',
-      'No wallet linked.',
-      'You can link an EVM wallet (MetaMask, Coinbase Wallet, any WalletConnect wallet) by signing a message — '
-        + 'we never ask for your seed phrase or private keys.',
-    ].join('\n');
-  }
-  return [
-    '💳 <b>My Wallet</b>',
-    '',
-    `Address: <code>${escapeHtml(wallet.address)}</code>`,
-    `Network: ${escapeHtml(networkName(wallet.chainId))}`,
-    `Status: verified${wallet.verifiedAt ? ` (${formatDate(wallet.verifiedAt)})` : ''}`,
-    '',
-    `Short: ${escapeHtml(shortAddress(wallet.address))}`,
-  ].join('\n');
 }
 
 export function formatDraftSummary(d: DraftData, contact: { name: string; email: string | null; phone: string | null }): string {

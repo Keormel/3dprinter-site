@@ -20,7 +20,6 @@ import { adminsRouter, auditRouter } from './modules/admins/admins.routes.js';
 import { notificationsRouter } from './modules/notifications/notifications.routes.js';
 import { docsRouter } from './openapi/docs.routes.js';
 import { telegramRouter } from './modules/telegram-commerce/telegram.routes.js';
-import { web3Router } from './modules/web3/web3.routes.js';
 
 export function createApp(): express.Express {
   const app = express();
@@ -55,7 +54,6 @@ export function createApp(): express.Express {
   v1.use('/uploads', publicUploadsRouter());
   v1.use('/orders', publicOrdersRouter());
   v1.use('/telegram', telegramRouter());
-  v1.use('/web3', web3Router());
 
   const admin = Router();
   admin.use(requireAuth);

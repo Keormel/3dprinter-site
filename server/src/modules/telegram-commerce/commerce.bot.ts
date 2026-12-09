@@ -3,27 +3,25 @@ import { env, miniAppUrl } from '../../config/env.js';
 import { prisma } from '../../database/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
-import type { Actor } from '../../common/http/types.js';
 import type { TelegramFlowState } from '../../generated/prisma/enums.js';
 import { getSettings } from '../settings/settings.service.js';
 import { findMaterial, listPublicMaterials, parseColors } from '../materials/materials.service.js';
 import { PRINT_QUALITIES, POST_PROCESSING_OPTIONS, QUALITY_LAYER_HEIGHT } from '../orders/order-items.js';
 import { cleanText, EmailInput, PhoneInput } from '../orders/orders.schemas.js';
 import { storeVerifiedFile, validateUploadMeta } from '../uploads/uploads.service.js';
-import { getWalletForClient, unlinkWallet } from '../web3/wallets.service.js';
 import { escapeHtml } from '../telegram/format.js';
 import type { BotContext } from '../telegram/context.js';
 import { createTelegramOrder, getOwnOrder, listOwnOrders } from './client-orders.service.js';
 import {
-  CLIENT_HELP, formatClientOrder, formatDraftSummary, formatOrderList, formatWallet, mainMenuKeyboard, QUALITY_LABELS,
+  CLIENT_HELP, formatClientOrder, formatDraftSummary, formatOrderList, mainMenuKeyboard, QUALITY_LABELS,
   trackKeyboard, welcomeText,
 } from './client-format.js';
 import { ensureTelegramUser, updateTelegramProfile } from './telegram-users.service.js';
 import { hasActiveDraft, loadSession, newDraft, resetSession, transition, type DraftData, type Session } from './session.service.js';
 
 /**
- * Client side of the Telegram bot: menu, step-by-step ordering (FSM), My Orders, tracking,
- * wallet section. Runs in private chats only. Every confirmed piece of data ends up in
+ * Client side of the Telegram bot: menu, step-by-step ordering (FSM), My Orders, tracking.
+ * Runs in private chats only. Every confirmed piece of data ends up in
  * PostgreSQL through the same services as the website and admin dashboard.
  *
  * Callback data:
@@ -275,20 +273,6 @@ async function startOrder(ctx: Ctx, s: Session): Promise<void> {
   await go(ctx, s, ctx.tgUser!.profileConfirmedAt ? 'WAITING_FOR_MODEL' : 'ENTERING_NAME', data);
 }
 
-async function showWallet(ctx: Ctx): Promise<void> {
-  const wallet = await getWalletForClient(ctx.tgUser!.clientId);
-  const kb = new InlineKeyboard();
-  if (miniAppUrl) kb.webApp(wallet ? '🔁 Change Wallet' : '🪙 Connect Wallet', `${miniAppUrl}/#/wallet`).row();
-  if (wallet) kb.text('🔌 Disconnect', 'm:wdc').row();
-  kb.text('🏠 Menu', 'm:menu');
-  const note = miniAppUrl ? '' : '\n\nWallet linking is not available yet.';
-  await send(ctx, formatWallet(wallet) + note, kb);
-}
-
-function clientActor(ctx: Ctx): Actor {
-  return { type: 'CLIENT', label: `telegram-client:${ctx.from!.id}` };
-}
-
 // ───────────── Flow actions ─────────────
 
 async function submitDraft(ctx: Ctx, s: Session): Promise<void> {
@@ -536,19 +520,6 @@ export function createCommerceComposer(options: CommerceOptions): Composer<Ctx> 
       case 'track':
         if (!arg) return showMyOrders(ctx);
         return showOwnOrder(ctx, Number(arg));
-      case 'wallet':
-        return showWallet(ctx);
-      case 'wdc':
-        return send(
-          ctx,
-          'Disconnect your wallet from this account?',
-          new InlineKeyboard().text('🔌 Yes, disconnect', 'm:wdcc').text('↩️ Keep', 'm:wallet'),
-        );
-      case 'wdcc': {
-        const removed = await unlinkWallet(ctx.tgUser!.clientId, clientActor(ctx));
-        await send(ctx, removed ? '🔌 Wallet disconnected.' : 'No wallet is linked.');
-        return showWallet(ctx);
-      }
       case 'about': {
         const b = (await getSettings()).business;
         const text = [

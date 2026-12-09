@@ -49,20 +49,7 @@ h1, h2 { font-family: var(--font-display); margin: 0; }
 }
 .brand { font-family: var(--font-display); font-weight: 700; letter-spacing: 0.18em; color: var(--amber); }
 
-.content { flex: 1; padding: 16px 16px calc(88px + env(safe-area-inset-bottom)); max-width: 640px; width: 100%; margin: 0 auto; }
-
-.tabbar {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 2;
-  display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
-  padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
-  background: rgba(20, 20, 22, 0.95);
-  border-top: 1px solid var(--slate);
-}
-.tabbar a {
-  text-align: center; text-decoration: none; color: var(--fog);
-  padding: 10px; border-radius: 10px; font-weight: 600;
-}
-.tabbar a.active { color: var(--obsidian); background: var(--amber); }
+.content { flex: 1; padding: 16px 16px calc(24px + env(safe-area-inset-bottom)); max-width: 640px; width: 100%; margin: 0 auto; }
 
 .page-title { font-size: 1.5rem; margin-bottom: 12px; }
 .muted { color: var(--fog); }
@@ -135,24 +122,9 @@ h1, h2 { font-family: var(--font-display); margin: 0; }
   transition: opacity 0.15s, border-color 0.15s;
 }
 .btn:disabled { opacity: 0.55; cursor: default; }
-.btn-primary { background: var(--amber); color: var(--obsidian); }
 .btn-ghost { background: transparent; color: var(--ivory); border-color: var(--stone); }
-.btn-ghost.danger { color: var(--ember); border-color: rgba(201, 93, 58, 0.5); }
-.btn-link { background: none; border: none; color: var(--amber); padding: 0; }
-.btn-connector {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%;
-  background: var(--slate); color: var(--ivory); border-color: var(--ash); text-align: left;
-}
-.btn-connector:hover:not(:disabled) { border-color: var(--amber); }
 
-.connectors { display: grid; gap: 8px; margin-top: 12px; }
-.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-.actions .btn { flex: 1 1 160px; }
-.row-between { display: flex; justify-content: space-between; align-items: center; }
 
-.wallet-status { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
-.address { word-break: break-all; font-size: 0.95rem; margin: 6px 0; }
-.safety { margin-top: 16px; }
 
 .error-text { color: var(--ember); margin: 10px 0 0; }
 .center-box { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 48px 0; text-align: center; }

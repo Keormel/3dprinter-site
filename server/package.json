@@ -47,7 +47,6 @@
     "rate-limit-redis": "^6.0.2",
     "socket.io": "^4.8.4",
     "swagger-ui-express": "^5.0.1",
-    "viem": "^2.58.10",
     "zod": "^4.6.7"
   },
   "devDependencies": {

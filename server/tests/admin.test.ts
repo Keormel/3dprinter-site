@@ -55,7 +55,7 @@ describe('admin order list', () => {
     expect((await request(app).get('/api/v1/admin/orders?status=PAID').set(as(t.manager))).status).toBe(400); // removed status
     const websiteOnly = await request(app).get('/api/v1/admin/orders?source=WEBSITE').set(as(t.manager));
     expect(websiteOnly.body.meta.pagination.total).toBe(3);
-    const telegramOnly = await request(app).get('/api/v1/admin/orders?source=TELEGRAM_WEB3').set(as(t.manager));
+    const telegramOnly = await request(app).get('/api/v1/admin/orders?source=TELEGRAM').set(as(t.manager));
     expect(telegramOnly.body.data).toHaveLength(0);
     expect(all.body.data[0].source).toBe('WEBSITE');
     expect((await request(app).get('/api/v1/admin/orders?sortBy=passwordHash').set(as(t.manager))).status).toBe(400);
@@ -120,7 +120,8 @@ describe('order lifecycle through the admin API', () => {
     expect(detail.body.data.allowedTransitions).toEqual(['REVIEWING']); // manager-filtered
     expect(detail.body.data.client.email).toBe('alex@example.com');
     expect(detail.body.data.files[0].status).toBe('UPLOADED');
-    expect(detail.body.data).toMatchObject({ source: 'WEBSITE', telegramUserId: null, wallet: null });
+    expect(detail.body.data).toMatchObject({ source: 'WEBSITE', telegramUserId: null });
+    expect(detail.body.data.wallet).toBeUndefined();
     expect(JSON.stringify(detail.body.data)).not.toMatch(/price|currency|payment/i);
     expect((await request(app).get(`/api/v1/admin/orders/${order.id}`).set(as(t.admin))).body.data.allowedTransitions)
       .toEqual(['REVIEWING', 'CANCELLED']);
@@ -180,7 +181,7 @@ describe('dashboard', () => {
       totalOrders: 3, newOrders: 1, ordersInReview: 1, ordersInProduction: 1, completedOrders: 0, cancelledOrders: 0,
     });
     expect(d.ordersByStatus.find((s: { status: string }) => s.status === 'NEW').count).toBe(1);
-    expect(d.ordersBySource).toEqual([{ source: 'WEBSITE', count: 3 }, { source: 'TELEGRAM_WEB3', count: 0 }]);
+    expect(d.ordersBySource).toEqual([{ source: 'WEBSITE', count: 3 }, { source: 'TELEGRAM', count: 0 }]);
     expect(d.range.granularity).toBe('day');
     expect(d.ordersByPeriod.length).toBeGreaterThanOrEqual(7);
     const today = d.ordersByPeriod.find((p: { orders: number }) => p.orders > 0);
@@ -199,7 +200,8 @@ describe('clients', () => {
     const { order } = await createOrder();
     const list = await request(app).get('/api/v1/admin/clients?search=alex').set(as(t.manager));
     expect(list.body.data).toHaveLength(1);
-    expect(list.body.data[0]).toMatchObject({ email: 'alex@example.com', orderCount: 1, telegramUserId: null, wallet: null });
+    expect(list.body.data[0]).toMatchObject({ email: 'alex@example.com', orderCount: 1, telegramUserId: null });
+    expect(list.body.data[0].wallet).toBeUndefined();
     expect(list.body.data[0].totalPaid).toBeUndefined();
     const id = list.body.data[0].id;
 

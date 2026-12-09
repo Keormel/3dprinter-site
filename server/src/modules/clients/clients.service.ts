@@ -23,19 +23,17 @@ async function statsFor(clientIds: string[]) {
 
 const clientInclude = {
   telegramUser: { select: { telegramUserId: true } },
-  wallet: { select: { address: true, chainId: true, verifiedAt: true, isVerified: true } },
 } satisfies Prisma.ClientInclude;
 
 function toClient(
   c: Prisma.ClientGetPayload<{ include: typeof clientInclude }>,
   stats: { orderCount: number; lastOrderAt: Date | null },
 ) {
-  const { telegramUser, wallet, ...rest } = c;
+  const { telegramUser, ...rest } = c;
   return {
     ...rest,
     ...stats,
     telegramUserId: telegramUser?.telegramUserId.toString() ?? null,
-    wallet: wallet?.isVerified ? { address: wallet.address, chainId: wallet.chainId, verifiedAt: wallet.verifiedAt } : null,
   };
 }
 

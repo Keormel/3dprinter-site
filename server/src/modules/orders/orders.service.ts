@@ -64,7 +64,7 @@ export interface CreateOrderResult {
 /** Who the order belongs to. */
 export type OrderOwner =
   | { source: 'WEBSITE'; client: z.output<typeof ClientInput> }
-  | { source: 'TELEGRAM_WEB3'; clientId: string; telegramUserId: bigint; clientName: string };
+  | { source: 'TELEGRAM'; clientId: string; telegramUserId: bigint; clientName: string };
 
 export interface OrderPlacement {
   owner: OrderOwner;
@@ -121,7 +121,7 @@ export async function placeOrder(p: OrderPlacement): Promise<CreateOrderResult> 
           data: {
             clientId,
             source,
-            telegramUserId: p.owner.source === 'TELEGRAM_WEB3' ? p.owner.telegramUserId : null,
+            telegramUserId: p.owner.source === 'TELEGRAM' ? p.owner.telegramUserId : null,
             trackingTokenHash: sha256(trackingToken),
             customerComment: p.comment || null,
             items: {
@@ -144,7 +144,7 @@ export async function placeOrder(p: OrderPlacement): Promise<CreateOrderResult> 
         await tx.orderStatusHistory.create({
           data: {
             orderId: order.id, oldStatus: null, newStatus: 'NEW', actorType: 'CLIENT',
-            actorLabel: p.owner.source === 'TELEGRAM_WEB3' ? `telegram-client:${p.owner.telegramUserId}` : 'client',
+            actorLabel: p.owner.source === 'TELEGRAM' ? `telegram-client:${p.owner.telegramUserId}` : 'client',
           },
         });
 
