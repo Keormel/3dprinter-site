@@ -10,6 +10,7 @@ import { audit } from '../audit/audit.service.js';
 import { publishEvent } from '../../websocket/events.js';
 import { enqueueNotification } from './queue.js';
 import { formatNewOrderMessage, formatStatusChangedMessage, orderCardKeyboard } from '../telegram/format.js';
+import { formatClientStatusUpdate, trackKeyboard } from '../telegram-commerce/client-format.js';
 
 /** Minimal Telegram client surface (satisfied by grammY's `Api`). Injected for testability. */
 export interface TelegramSender {
@@ -54,6 +55,26 @@ async function telegramEnabled(): Promise<boolean> {
   return (await getSettings()).notifications.telegramEnabled;
 }
 
+/** Status update for the client who placed a Telegram order (sent to their own chat only). */
+export async function createClientStatusNotification(
+  tx: Db,
+  args: { orderId: string; historyId: string; chatId: bigint; to: OrderStatus },
+): Promise<string | null> {
+  if (!telegramConfigured) return null;
+  if (!(await getSettings()).notifications.notifyClientsOnStatusChange) return null;
+  const n = await tx.notification.create({
+    data: {
+      orderId: args.orderId,
+      type: 'CLIENT_ORDER_STATUS',
+      channel: 'TELEGRAM',
+      recipientChatId: args.chatId,
+      dedupeKey: dedupeKey('CLIENT_ORDER_STATUS', args.historyId),
+      payload: { to: args.to },
+    },
+  });
+  return n.id;
+}
+
 /** Creates the outbox row for a new order inside the order transaction. */
 export async function createOrderCreatedNotification(tx: Db, orderId: string): Promise<string | null> {
   if (!(await telegramEnabled())) return null;
@@ -94,9 +115,24 @@ export async function dispatchNotifications(ids: (string | null | undefined)[]):
 async function buildMessage(notificationId: string): Promise<{ text: string; keyboard?: InlineKeyboard } | null> {
   const n = await prisma.notification.findUnique({
     where: { id: notificationId },
-    include: { order: { include: { client: true, items: true, files: { where: { status: 'UPLOADED' } } } } },
+    include: {
+      order: {
+        include: {
+          client: { include: { wallet: true } },
+          items: true,
+          files: { where: { status: 'UPLOADED' } },
+          statusHistory: { select: { newStatus: true } },
+        },
+      },
+    },
   });
   if (!n?.order) return null;
+
+  if (n.type === 'CLIENT_ORDER_STATUS') {
+    // Client message: public status and timeline only — never internal comments or admin names.
+    return { text: formatClientStatusUpdate(n.order), keyboard: trackKeyboard(n.order.orderNumber) };
+  }
+
   const settings = await getSettings();
   const adminUrl = `${env.FRONTEND_URL.replace(/\/$/, '')}/admin/orders/${n.order.id}`;
 
@@ -123,7 +159,7 @@ export type DeliveryOutcome = 'sent' | 'already_sent' | 'skipped';
 export async function deliverNotification(
   notificationId: string,
   sender: TelegramSender,
-  chatIds: bigint[] = telegramAdminIds,
+  adminChatIds: bigint[] = telegramAdminIds,
 ): Promise<DeliveryOutcome> {
   const claimed = await prisma.notification.updateMany({
     where: { id: notificationId, status: { in: ['PENDING', 'FAILED', 'PROCESSING'] } },
@@ -140,6 +176,8 @@ export async function deliverNotification(
     throw new PermanentDeliveryError('Order for notification not found');
   }
 
+  const recipient = await prisma.notification.findUnique({ where: { id: notificationId }, select: { recipientChatId: true } });
+  const chatIds = recipient?.recipientChatId ? [recipient.recipientChatId] : adminChatIds;
   const delivered = await prisma.telegramDelivery.findMany({ where: { notificationId }, select: { chatId: true } });
   const deliveredSet = new Set(delivered.map((d) => d.chatId.toString()));
   const pending = chatIds.filter((id) => !deliveredSet.has(id.toString()));

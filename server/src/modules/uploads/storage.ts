@@ -13,6 +13,8 @@ import { logger } from '../../lib/logger.js';
 export interface ObjectStorage {
   presignPut(key: string, contentLength: number, ttlSeconds: number): Promise<{ url: string; headers: Record<string, string> }>;
   presignGet(key: string, downloadName: string, ttlSeconds: number): Promise<string>;
+  /** Server-side upload (files received by the Telegram bot). */
+  put(key: string, body: Buffer): Promise<void>;
   head(key: string): Promise<{ size: number } | null>;
   readRange(key: string, start: number, endInclusive: number): Promise<Buffer>;
   delete(key: string): Promise<void>;
@@ -51,6 +53,17 @@ class S3Storage implements ObjectStorage {
       signableHeaders: new Set(['content-type', 'content-length']),
     });
     return { url, headers: { 'Content-Type': UPLOAD_CONTENT_TYPE } };
+  }
+
+  async put(key: string, body: Buffer) {
+    try {
+      await this.client.send(new PutObjectCommand({
+        Bucket: this.bucket, Key: key, Body: body, ContentType: UPLOAD_CONTENT_TYPE, ContentLength: body.length,
+      }));
+    } catch (err) {
+      logger.error({ err, key }, 'Storage put failed');
+      throw Errors.unavailable('STORAGE_UNAVAILABLE', 'File storage is temporarily unavailable');
+    }
   }
 
   async presignGet(key: string, downloadName: string, ttlSeconds: number) {

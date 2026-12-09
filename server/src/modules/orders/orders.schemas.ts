@@ -1,29 +1,27 @@
 import { z } from '../../openapi/zod.js';
-import { OrderItemInput, PrintQualityEnum, EstimateResponse } from '../pricing/pricing.schemas.js';
 import { FileRef, UploadInfo } from '../uploads/uploads.schemas.js';
-import { MoneyInput } from '../materials/materials.schemas.js';
+import { OrderItemInput, PrintQualityEnum } from './order-items.js';
 import { ORDER_STATUSES } from './order-status.js';
 
 export const OrderStatusEnum = z.enum(ORDER_STATUSES as [string, ...string[]]).openapi('OrderStatus');
-export const PaymentStatusEnum = z.enum(['UNPAID', 'PENDING', 'PAID', 'REFUNDED']).openapi('PaymentStatus');
+export const ORDER_SOURCES = ['WEBSITE', 'TELEGRAM_WEB3'] as const;
+export const OrderSourceEnum = z.enum(ORDER_SOURCES).openapi('OrderSource');
 
 /** Strips control characters (except newlines/tabs) from free text. */
-const cleanText = (max: number) =>
+export const cleanText = (max: number) =>
   z
     .string()
     .max(max)
     .transform((s) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim());
 
+export const EmailInput = z.string().trim().toLowerCase().pipe(z.email().max(254));
+export const PhoneInput = z.string().trim().regex(/^\+?[0-9 ()-]{6,24}$/, 'Invalid phone number');
+
 export const ClientInput = z
   .strictObject({
     name: cleanText(120).pipe(z.string().min(1, 'Name is required')).openapi({ example: 'Alex' }),
-    email: z.string().trim().toLowerCase().pipe(z.email().max(254)).openapi({ example: 'alex@example.com' }),
-    phone: z
-      .string()
-      .trim()
-      .regex(/^\+?[0-9 ()-]{6,24}$/, 'Invalid phone number')
-      .optional()
-      .openapi({ example: '+37360000000' }),
+    email: EmailInput.openapi({ example: 'alex@example.com' }),
+    phone: PhoneInput.optional().openapi({ example: '+37360000000' }),
     telegramUsername: z
       .string()
       .trim()
@@ -54,12 +52,9 @@ export const CreateOrderResponse = z
   .object({
     orderNumber: z.number().int().openapi({ example: 1024 }),
     status: OrderStatusEnum,
-    estimatedPrice: z.string().openapi({ example: '45.00' }),
-    currency: z.string(),
     trackingToken: z.string().openapi({ description: 'Secret for the public tracking page. Shown only once.' }),
     trackingUrl: z.url(),
     createdAt: z.iso.datetime(),
-    estimate: EstimateResponse.omit({ postProcessingOptions: true, currency: true }),
     files: z.array(UploadInfo.pick({ id: true, originalName: true, fileSize: true, extension: true })),
   })
   .openapi('CreateOrderResponse');
@@ -75,18 +70,13 @@ export const PublicOrder = z
     orderNumber: z.number().int(),
     status: OrderStatusEnum,
     statusLabel: z.object({ en: z.string(), ru: z.string() }),
-    paymentStatus: PaymentStatusEnum,
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime(),
-    currency: z.string(),
-    estimatedPrice: z.string(),
-    finalPrice: z.string().nullable().openapi({ description: 'Present once the price has been confirmed' }),
     comment: z.string().nullable(),
     items: z.array(
       z.object({
         material: z.string(), color: z.string(), quantity: z.number().int(), printQuality: PrintQualityEnum,
         layerHeight: z.number(), infillPercentage: z.number().int(), postProcessing: z.array(z.string()),
-        estimatedPrice: z.string(), finalPrice: z.string().nullable(),
       }),
     ),
     files: z.array(z.object({ name: z.string(), size: z.number().int() })),
@@ -108,22 +98,21 @@ export const OrderListQuery = z
     pageSize: z.coerce.number().int().min(1).max(100).default(20),
     search: z.string().trim().max(200).optional().openapi({ description: 'Order number (1024 or #1024), client name, e-mail or phone' }),
     status: csvEnum(ORDER_STATUSES).optional().openapi({ type: 'string', description: 'One or more statuses, comma-separated', example: 'NEW,REVIEWING' }),
-    paymentStatus: csvEnum(['UNPAID', 'PENDING', 'PAID', 'REFUNDED'] as const).optional().openapi({ type: 'string' }),
+    source: csvEnum(ORDER_SOURCES).optional().openapi({ type: 'string', example: 'TELEGRAM_WEB3' }),
     clientId: z.uuid().optional(),
     materialId: z.string().max(64).optional().openapi({ description: 'Material UUID or slug' }),
     dateFrom: z.iso.datetime({ offset: true }).or(z.iso.date()).optional(),
     dateTo: z.iso.datetime({ offset: true }).or(z.iso.date()).optional(),
-    sortBy: z.enum(['createdAt', 'updatedAt', 'orderNumber', 'estimatedPrice', 'finalPrice', 'status']).default('createdAt'),
+    sortBy: z.enum(['createdAt', 'updatedAt', 'orderNumber', 'status']).default('createdAt'),
     sortOrder: z.enum(['asc', 'desc']).default('desc'),
   })
   .openapi('OrderListQuery');
 
 export const OrderSummary = z
   .object({
-    id: z.uuid(), orderNumber: z.number().int(), status: OrderStatusEnum, paymentStatus: PaymentStatusEnum,
-    estimatedPrice: z.string(), finalPrice: z.string().nullable(), currency: z.string(),
+    id: z.uuid(), orderNumber: z.number().int(), status: OrderStatusEnum, source: OrderSourceEnum,
     createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(),
-    client: z.object({ id: z.uuid(), name: z.string(), email: z.string(), phone: z.string().nullable() }),
+    client: z.object({ id: z.uuid(), name: z.string(), email: z.string().nullable(), phone: z.string().nullable(), telegramUsername: z.string().nullable() }),
     materials: z.array(z.string()), totalQuantity: z.number().int(), fileCount: z.number().int(),
   })
   .openapi('OrderSummary');
@@ -139,18 +128,19 @@ export const HistoryEntry = z
 
 export const OrderDetail = z
   .object({
-    id: z.uuid(), orderNumber: z.number().int(), status: OrderStatusEnum, paymentStatus: PaymentStatusEnum,
-    estimatedPrice: z.string(), finalPrice: z.string().nullable(), currency: z.string(),
+    id: z.uuid(), orderNumber: z.number().int(), status: OrderStatusEnum, source: OrderSourceEnum,
+    telegramUserId: z.string().nullable().openapi({ description: 'Telegram account of TELEGRAM_WEB3 orders' }),
+    wallet: z.object({ address: z.string(), chainId: z.number().int(), verifiedAt: z.iso.datetime().nullable() }).nullable()
+      .openapi({ description: 'Verified wallet linked to the client (Telegram clients)' }),
     customerComment: z.string().nullable(), adminComment: z.string().nullable(),
-    priceConfirmedAt: z.iso.datetime().nullable(), completedAt: z.iso.datetime().nullable(),
+    completedAt: z.iso.datetime().nullable(),
     createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(),
     allowedTransitions: z.array(OrderStatusEnum),
-    client: z.object({ id: z.uuid(), name: z.string(), email: z.string(), phone: z.string().nullable(), telegramUsername: z.string().nullable() }),
+    client: z.object({ id: z.uuid(), name: z.string(), email: z.string().nullable(), phone: z.string().nullable(), telegramUsername: z.string().nullable() }),
     items: z.array(z.object({
       id: z.uuid(), materialId: z.uuid(), materialName: z.string(), color: z.string(), quantity: z.number().int(),
       printQuality: PrintQualityEnum, infillPercentage: z.number().int(), layerHeight: z.number(),
-      additionalOptions: z.record(z.string(), z.unknown()), estimatedWeightGrams: z.string().nullable(),
-      estimatedPrice: z.string(), finalPrice: z.string().nullable(), pricingBreakdown: z.unknown(),
+      additionalOptions: z.record(z.string(), z.unknown()),
     })),
     files: z.array(UploadInfo),
     notes: z.array(z.object({ id: z.uuid(), content: z.string(), createdAt: z.iso.datetime(), admin: z.object({ id: z.uuid(), name: z.string() }) })),
@@ -161,13 +151,8 @@ export const OrderDetail = z
 
 export const UpdateOrderBody = z
   .strictObject({
-    adminComment: cleanText(4000).nullable().optional(),
-    finalPrice: MoneyInput.nullable().optional(),
-    paymentStatus: PaymentStatusEnum.optional(),
-    items: z.array(z.strictObject({ id: z.uuid(), finalPrice: MoneyInput.nullable() })).max(50).optional()
-      .openapi({ description: 'Optional per-item final prices' }),
+    adminComment: cleanText(4000).nullable(),
   })
-  .refine((b) => Object.keys(b).length > 0, 'At least one field is required')
   .openapi('UpdateOrderRequest');
 
 export const ChangeStatusBody = z

@@ -21,7 +21,6 @@ export function toPublicMaterial(m: Material) {
     slug: m.slug,
     name: m.name,
     description: m.description,
-    pricePerGram: m.pricePerGram.toFixed(4),
     available: m.available && !m.archivedAt,
     colors: parseColors(m.colors).filter((c) => c.available),
   };
@@ -77,7 +76,6 @@ export async function createMaterial(body: z.output<typeof CreateMaterialBody>, 
           slug: body.slug,
           name: body.name,
           description: body.description ?? null,
-          pricePerGram: body.pricePerGram,
           available: body.available,
           colors: body.colors as Prisma.InputJsonValue,
           sortOrder: body.sortOrder,
@@ -96,13 +94,12 @@ export async function updateMaterial(id: string, body: z.output<typeof UpdateMat
   return prisma.$transaction(async (tx) => {
     const existing = await tx.material.findUnique({ where: { id } });
     if (!existing) throw Errors.notFound('MATERIAL_NOT_FOUND', 'Material not found');
-    // Price changes only affect future estimates: order items keep their own snapshots.
+    // Order items keep their own name snapshot, so renaming never changes existing orders.
     const m = await tx.material.update({
       where: { id },
       data: {
         ...(body.name !== undefined ? { name: body.name } : {}),
         ...(body.description !== undefined ? { description: body.description } : {}),
-        ...(body.pricePerGram !== undefined ? { pricePerGram: body.pricePerGram } : {}),
         ...(body.available !== undefined ? { available: body.available } : {}),
         ...(body.colors !== undefined ? { colors: body.colors as Prisma.InputJsonValue } : {}),
         ...(body.sortOrder !== undefined ? { sortOrder: body.sortOrder } : {}),

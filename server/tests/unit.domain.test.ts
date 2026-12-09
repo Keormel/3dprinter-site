@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { canTransition, STATUS_TRANSITIONS, ORDER_STATUSES } from '../src/modules/orders/order-status.js';
+import { buildTimeline, canTransition, STATUS_TRANSITIONS, ORDER_STATUSES } from '../src/modules/orders/order-status.js';
 import { canSetStatus, hasPermission } from '../src/common/auth/permissions.js';
 import { detectFileType } from '../src/modules/uploads/file-signature.js';
 import { sanitizeFileName } from '../src/modules/uploads/uploads.service.js';
 import { csvCell } from '../src/modules/orders/orders.admin.service.js';
-import { parsePrice } from '../src/modules/telegram/bot.js';
 import { escapeHtml, formatNewOrderMessage } from '../src/modules/telegram/format.js';
 import { classifyTelegramError } from '../src/modules/notifications/notifications.service.js';
 import { backoffStrategy } from '../src/workers/notification.worker.js';
@@ -13,11 +12,11 @@ import { binaryStl } from './helpers.js';
 
 describe('order status state machine', () => {
   it('allows the happy path', () => {
-    const path = ['NEW', 'REVIEWING', 'QUOTED', 'AWAITING_PAYMENT', 'PAID', 'IN_PRODUCTION', 'COMPLETED', 'SHIPPED'] as const;
+    const path = ['NEW', 'REVIEWING', 'IN_PRODUCTION', 'COMPLETED', 'SHIPPED'] as const;
     for (let i = 0; i < path.length - 1; i++) expect(canTransition(path[i]!, path[i + 1]!)).toBe(true);
   });
   it('blocks skipping steps and leaving terminal states', () => {
-    expect(canTransition('NEW', 'PAID')).toBe(false);
+    expect(canTransition('NEW', 'IN_PRODUCTION')).toBe(false);
     expect(canTransition('NEW', 'SHIPPED')).toBe(false);
     expect(canTransition('SHIPPED', 'NEW')).toBe(false);
     expect(canTransition('CANCELLED', 'REVIEWING')).toBe(false);
@@ -25,6 +24,13 @@ describe('order status state machine', () => {
   });
   it('defines transitions for every status', () => {
     for (const s of ORDER_STATUSES) expect(STATUS_TRANSITIONS[s]).toBeDefined();
+    expect(ORDER_STATUSES).toEqual(['NEW', 'REVIEWING', 'IN_PRODUCTION', 'COMPLETED', 'SHIPPED', 'CANCELLED']);
+  });
+  it('builds the client timeline', () => {
+    expect(buildTimeline('REVIEWING', ['NEW', 'REVIEWING']).map((s) => s.state)).toEqual(['done', 'current', 'pending', 'pending', 'pending']);
+    expect(buildTimeline('SHIPPED', []).every((s) => s.state === 'done')).toBe(true);
+    expect(buildTimeline('CANCELLED', ['NEW', 'REVIEWING', 'CANCELLED']).map((s) => s.state))
+      .toEqual(['done', 'done', 'skipped', 'skipped', 'skipped']);
   });
 });
 
@@ -36,7 +42,7 @@ describe('RBAC', () => {
     expect(hasPermission('MANAGER', 'settings:write')).toBe(false);
     expect(canSetStatus('MANAGER', 'IN_PRODUCTION')).toBe(true);
     expect(canSetStatus('MANAGER', 'CANCELLED')).toBe(false);
-    expect(canSetStatus('MANAGER', 'PAID')).toBe(false);
+    expect(canSetStatus('MANAGER', 'REVIEWING')).toBe(true);
   });
   it('ADMIN cannot manage admins; SUPER_ADMIN can do everything', () => {
     expect(hasPermission('ADMIN', 'admins:manage')).toBe(false);
@@ -89,32 +95,36 @@ describe('CSV export escaping', () => {
 });
 
 describe('Telegram helpers', () => {
-  it('parses prices safely', () => {
-    expect(parsePrice('45')).toEqual({ cents: 4500 });
-    expect(parsePrice('45,5')).toEqual({ cents: 4550 });
-    expect(parsePrice(' 45.50 ')).toEqual({ cents: 4550 });
-    expect(parsePrice('0')).toHaveProperty('error');
-    expect(parsePrice('-5')).toHaveProperty('error');
-    expect(parsePrice('1e5')).toHaveProperty('error');
-    expect(parsePrice('45.555')).toHaveProperty('error');
-    expect(parsePrice('abc')).toHaveProperty('error');
-    expect(parsePrice('99999999')).toHaveProperty('error');
-  });
   it('escapes client-provided text in messages', () => {
     expect(escapeHtml('<b>x</b> & "y"')).toBe('&lt;b&gt;x&lt;/b&gt; &amp; &quot;y&quot;');
     const msg = formatNewOrderMessage({
-      orderNumber: 1024, status: 'NEW', currency: 'EUR', estimatedPrice: '45', finalPrice: null,
+      orderNumber: 1024, status: 'NEW', source: 'WEBSITE', telegramUserId: null,
       customerComment: '<a href="http://evil">click</a>', createdAt: new Date('2026-12-09T10:00:00Z'),
       client: { name: '<script>', email: 'a@b.c', phone: '+373', telegramUsername: null },
       items: [{ materialNameSnapshot: 'PLA', color: 'black', quantity: 3, printQuality: 'HIGH', layerHeight: '0.16', infillPercentage: 20 }],
       files: [{ originalName: 'model_3d.stl', fileSize: 2048 }],
     });
-    expect(msg).toContain('🔔 <b>NEW ORDER #1024</b>');
-    expect(msg).toContain('Estimated: €45.00');
+    expect(msg).toContain('🌐 <b>NEW WEBSITE ORDER #1024</b>');
+    expect(msg).toContain('Source: Website');
+    expect(msg).not.toMatch(/price|€/i);
     expect(msg).toContain('09.12.2026');
     expect(msg).toContain('Quality: HIGH · 0.16mm');
     expect(msg).not.toContain('<script>');
     expect(msg).not.toContain('<a href');
+
+    const web3 = formatNewOrderMessage({
+      orderNumber: 1025, status: 'NEW', source: 'TELEGRAM_WEB3', telegramUserId: 123456789n,
+      customerComment: null, createdAt: new Date('2026-12-09T10:00:00Z'),
+      client: {
+        name: 'Alex', email: null, phone: null, telegramUsername: 'alex_print',
+        wallet: { address: '0x1234567890abcdef1234567890abcdef12345678', chainId: 8453, isVerified: true },
+      },
+      items: [{ materialNameSnapshot: 'PETG', color: 'white', quantity: 3, printQuality: 'STANDARD', layerHeight: '0.2', infillPercentage: 20 }],
+      files: [],
+    });
+    expect(web3).toContain('💎 <b>NEW WEB3 ORDER #1025</b>');
+    expect(web3).toContain('Telegram: @alex_print (ID <code>123456789</code>)');
+    expect(web3).toContain('Wallet: <code>0x1234…5678</code> (Base, verified)');
   });
   it('classifies Telegram errors and computes backoff', () => {
     expect(classifyTelegramError({ error_code: 403, description: 'Forbidden: bot was blocked by the user' })).toBe('permanent');

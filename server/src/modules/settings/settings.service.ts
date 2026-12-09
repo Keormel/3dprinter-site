@@ -12,9 +12,12 @@ export const SUPPORTED_EXTENSIONS = ['stl', '3mf', 'obj', 'step', 'stp'] as cons
 export const BusinessSettings = z
   .object({
     companyName: z.string().min(1).max(120).default('3D Print Studio'),
-    currency: z.string().regex(/^[A-Z]{3}$/).default('EUR'),
     contactEmail: z.email().nullable().default(null),
     contactPhone: z.string().max(40).nullable().default(null),
+    /** Telegram username clients can write to for support (without @). */
+    supportTelegram: z.string().regex(/^[A-Za-z0-9_]{5,32}$/).nullable().default(null),
+    /** Short text for the bot's "About" section. */
+    about: z.string().max(1000).nullable().default(null),
     timezone: z.string().max(64).default('Europe/Chisinau'),
   })
   .openapi('BusinessSettings');
@@ -35,6 +38,8 @@ export const NotificationSettings = z
   .object({
     telegramEnabled: z.boolean().default(true),
     notifyOnStatusChange: z.boolean().default(false),
+    /** Send Telegram clients an update when their order status changes. */
+    notifyClientsOnStatusChange: z.boolean().default(true),
   })
   .openapi('NotificationSettings');
 

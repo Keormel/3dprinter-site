@@ -16,7 +16,7 @@ doc({ method: 'get', path: '/api/v1/materials/{id}', tag: 'Catalog', auth: 'publ
 
 doc({ method: 'get', path: '/api/v1/admin/materials', tag: 'Admin: Materials', auth: ['materials:read'], summary: 'List materials (admin)', query: AdminListQuery, response: z.array(AdminMaterial) });
 doc({ method: 'post', path: '/api/v1/admin/materials', tag: 'Admin: Materials', auth: ['materials:write'], summary: 'Create material', body: CreateMaterialBody, response: AdminMaterial, status: 201, errors: [409] });
-doc({ method: 'patch', path: '/api/v1/admin/materials/{id}', tag: 'Admin: Materials', auth: ['materials:write'], summary: 'Update material', description: 'Price changes apply to new estimates only; existing orders keep their snapshots.', params: IdParams, body: UpdateMaterialBody, response: AdminMaterial, errors: [404] });
+doc({ method: 'patch', path: '/api/v1/admin/materials/{id}', tag: 'Admin: Materials', auth: ['materials:write'], summary: 'Update material', description: 'Existing orders keep their material name snapshot.', params: IdParams, body: UpdateMaterialBody, response: AdminMaterial, errors: [404] });
 doc({
   method: 'delete', path: '/api/v1/admin/materials/{id}', tag: 'Admin: Materials', auth: ['materials:write'], summary: 'Delete or archive material',
   description: 'If any order references the material it is archived (hidden from the catalog) instead of deleted.',

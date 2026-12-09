@@ -55,7 +55,8 @@ describe('deliverNotification', () => {
     const { sender, delivered } = mockSender();
     expect(await deliverNotification(n.id, sender)).toBe('sent');
     expect(delivered.map((d) => d.chatId).sort()).toEqual(['111111', '222222']);
-    expect(delivered[0]!.text).toContain('NEW ORDER #1001');
+    expect(delivered[0]!.text).toContain('NEW WEBSITE ORDER #1001');
+    expect(delivered[0]!.text).not.toMatch(/price|€/i);
     expect(delivered[0]!.text).toContain('Email: alex@example.com');
     expect(delivered[0]!.text).toContain('model_3d.stl');
     const row = await prisma.notification.findUniqueOrThrow({ where: { id: n.id } });

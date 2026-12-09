@@ -17,8 +17,6 @@ export const PERMISSIONS = [
   'clients:update',
   'materials:read',
   'materials:write',
-  'pricing:read',
-  'pricing:write',
   'uploads:download',
   'settings:read',
   'settings:write',
@@ -46,8 +44,6 @@ export const ROLE_PERMISSIONS: Record<AdminRole, ReadonlySet<Permission>> = {
     'clients:update',
     'materials:read',
     'materials:write',
-    'pricing:read',
-    'pricing:write',
     'uploads:download',
     'settings:read',
     'notifications:read',
@@ -60,14 +56,13 @@ export const ROLE_PERMISSIONS: Record<AdminRole, ReadonlySet<Permission>> = {
     'orders:notes',
     'clients:read',
     'materials:read',
-    'pricing:read',
     'uploads:download',
   ]),
 };
 
 /**
  * Status transitions are additionally limited per role. MANAGER may move orders
- * through production but cannot quote, mark payments or cancel.
+ * through review and production but cannot cancel orders.
  */
 export const ROLE_ALLOWED_TARGET_STATUSES: Record<AdminRole, ReadonlySet<OrderStatus> | 'ALL'> = {
   SUPER_ADMIN: 'ALL',

@@ -1,9 +1,8 @@
 import { prisma, Prisma } from '../../database/prisma.js';
-import { moneyString, D } from '../../lib/money.js';
 import { Errors } from '../../lib/errors.js';
-import { getSettings } from '../settings/settings.service.js';
 import { toOrderSummary } from '../orders/orders.admin.service.js';
 import { ORDER_STATUSES } from '../orders/order-status.js';
+import { ORDER_SOURCES } from '../orders/orders.schemas.js';
 
 export type Period = '7d' | '30d' | '90d' | '365d' | 'all';
 type Granularity = 'day' | 'week' | 'month';
@@ -51,29 +50,28 @@ export async function getDashboard(input: { period?: Period; from?: string; to?:
   const fromSql = range.from ?? new Date(0);
 
   const [
-    totalOrders, newOrders, inProduction, completed, cancelled, revenue, pending, byStatus, recent, revenueRows, materials, settings,
+    totalOrders, newOrders, inReview, inProduction, completed, cancelled, byStatus, bySource, recent, seriesRows, materials,
   ] = await Promise.all([
     prisma.order.count({ where: inPeriod }),
     prisma.order.count({ where: { deletedAt: null, status: 'NEW' } }),
+    prisma.order.count({ where: { deletedAt: null, status: 'REVIEWING' } }),
     prisma.order.count({ where: { deletedAt: null, status: 'IN_PRODUCTION' } }),
     prisma.order.count({ where: { ...inPeriod, status: { in: ['COMPLETED', 'SHIPPED'] } } }),
     prisma.order.count({ where: { ...inPeriod, status: 'CANCELLED' } }),
-    prisma.order.aggregate({ where: { ...inPeriod, paymentStatus: 'PAID' }, _sum: { finalPrice: true }, _count: { _all: true } }),
-    prisma.order.aggregate({ where: { deletedAt: null, status: 'AWAITING_PAYMENT' }, _sum: { finalPrice: true }, _count: { _all: true } }),
     prisma.order.groupBy({ by: ['status'], where: inPeriod, _count: { _all: true } }),
+    prisma.order.groupBy({ by: ['source'], where: inPeriod, _count: { _all: true } }),
     prisma.order.findMany({
       where: { deletedAt: null },
       orderBy: { createdAt: 'desc' },
       take: 10,
       include: {
-        client: { select: { id: true, name: true, email: true, phone: true } },
+        client: { select: { id: true, name: true, email: true, phone: true, telegramUsername: true } },
         items: { select: { materialNameSnapshot: true, quantity: true } },
         _count: { select: { files: true } },
       },
     }),
-    prisma.$queryRaw<{ bucket: Date; revenue: Prisma.Decimal | null; orders: number }[]>`
+    prisma.$queryRaw<{ bucket: Date; orders: number }[]>`
       SELECT date_trunc(${range.granularity}::text, o."createdAt") AS bucket,
-             SUM(CASE WHEN o."paymentStatus" = 'PAID' THEN o."finalPrice" ELSE 0 END) AS revenue,
              COUNT(*)::int AS orders
       FROM orders o
       WHERE o."deletedAt" IS NULL AND o."createdAt" >= ${fromSql} AND o."createdAt" <= ${range.to}
@@ -84,41 +82,37 @@ export async function getDashboard(input: { period?: Period; from?: string; to?:
       FROM order_items i JOIN orders o ON o.id = i."orderId"
       WHERE o."deletedAt" IS NULL AND o."createdAt" >= ${fromSql} AND o."createdAt" <= ${range.to}
       GROUP BY i."materialId" ORDER BY quantity DESC, orders DESC LIMIT 10`,
-    getSettings(),
   ]);
 
   // Fill gaps so charts get a continuous series.
-  const series: { period: string; revenue: string; orders: number }[] = [];
-  const rowMap = new Map(revenueRows.map((r) => [new Date(r.bucket).toISOString(), r]));
-  const seriesStart = range.from ?? (revenueRows[0] ? new Date(revenueRows[0].bucket) : range.to);
+  const series: { period: string; orders: number }[] = [];
+  const rowMap = new Map(seriesRows.map((r) => [new Date(r.bucket).toISOString(), r]));
+  const seriesStart = range.from ?? (seriesRows[0] ? new Date(seriesRows[0].bucket) : range.to);
   let cursor = truncate(seriesStart, range.granularity);
   for (let i = 0; cursor <= range.to && i < 400; i++, cursor = nextBucket(cursor, range.granularity)) {
     const row = rowMap.get(cursor.toISOString());
-    series.push({ period: cursor.toISOString().slice(0, 10), revenue: moneyString(row?.revenue ?? 0)!, orders: row?.orders ?? 0 });
+    series.push({ period: cursor.toISOString().slice(0, 10), orders: row?.orders ?? 0 });
   }
-
-  const totalRevenue = new D(revenue._sum.finalPrice?.toString() ?? 0);
-  const paidCount = revenue._count._all;
 
   return {
     range: { from: range.from, to: range.to, granularity: range.granularity },
-    currency: settings.business.currency,
     totals: {
       totalOrders,
       newOrders,
+      ordersInReview: inReview,
       ordersInProduction: inProduction,
       completedOrders: completed,
       cancelledOrders: cancelled,
-      totalRevenue: moneyString(totalRevenue)!,
-      paidOrders: paidCount,
-      averageOrderValue: moneyString(paidCount ? totalRevenue.dividedBy(paidCount) : 0)!,
-      pendingPayments: { count: pending._count._all, amount: moneyString(pending._sum.finalPrice ?? 0)! },
     },
     ordersByStatus: ORDER_STATUSES.map((status) => ({
       status,
       count: byStatus.find((b) => b.status === status)?._count._all ?? 0,
     })),
-    revenueByPeriod: series,
+    ordersBySource: ORDER_SOURCES.map((source) => ({
+      source,
+      count: bySource.find((b) => b.source === source)?._count._all ?? 0,
+    })),
+    ordersByPeriod: series,
     popularMaterials: materials,
     recentOrders: recent.map(toOrderSummary),
   };

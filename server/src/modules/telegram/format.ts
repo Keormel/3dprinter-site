@@ -1,10 +1,10 @@
 import { InlineKeyboard } from 'grammy';
-import type { OrderStatus } from '../../generated/prisma/enums.js';
-import { formatMoney } from '../../lib/money.js';
+import type { OrderSource, OrderStatus } from '../../generated/prisma/enums.js';
+import { networkName } from '../web3/networks.js';
 
 /**
- * Telegram message formatting (HTML parse mode). Every value that originates from a
- * client is HTML-escaped, so user input can never inject markup or links.
+ * Telegram message formatting for admins (HTML parse mode). Every value that originates
+ * from a client is HTML-escaped, so user input can never inject markup or links.
  */
 export function escapeHtml(value: unknown): string {
   return String(value ?? '')
@@ -17,24 +17,31 @@ export function escapeHtml(value: unknown): string {
 export const STATUS_LABELS: Record<OrderStatus, string> = {
   NEW: '🆕 New',
   REVIEWING: '🔍 Reviewing',
-  QUOTED: '💬 Quoted',
-  AWAITING_PAYMENT: '⏳ Awaiting payment',
-  PAID: '💳 Paid',
   IN_PRODUCTION: '🖨 In production',
   COMPLETED: '✅ Completed',
   SHIPPED: '📦 Shipped',
   CANCELLED: '❌ Cancelled',
 };
 
+export const SOURCE_LABELS: Record<OrderSource, string> = {
+  WEBSITE: 'Website',
+  TELEGRAM_WEB3: 'Telegram',
+};
+
 export interface OrderForMessage {
   orderNumber: number;
   status: OrderStatus;
-  currency: string;
-  estimatedPrice: { toString(): string };
-  finalPrice: { toString(): string } | null;
+  source: OrderSource;
+  telegramUserId: bigint | null;
   customerComment: string | null;
   createdAt: Date;
-  client: { name: string; email: string; phone: string | null; telegramUsername: string | null };
+  client: {
+    name: string;
+    email: string | null;
+    phone: string | null;
+    telegramUsername: string | null;
+    wallet?: { address: string; chainId: number; isVerified: boolean } | null;
+  };
   items: {
     materialNameSnapshot: string;
     color: string;
@@ -50,15 +57,20 @@ export function formatDate(date: Date, timeZone = 'Europe/Chisinau'): string {
   return new Intl.DateTimeFormat('ru-RU', { timeZone, day: '2-digit', month: '2-digit', year: 'numeric' }).format(date);
 }
 
-function formatDateTime(date: Date, timeZone: string): string {
+export function formatDateTime(date: Date, timeZone = 'Europe/Chisinau'): string {
   return new Intl.DateTimeFormat('ru-RU', {
     timeZone, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
   }).format(date);
 }
 
-function fileSize(bytes: number): string {
+export function fileSize(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/** 0x1234…5678 */
+export function shortAddress(address: string): string {
+  return `${address.slice(0, 6)}…${address.slice(-4)}`;
 }
 
 function printDetails(order: OrderForMessage): string[] {
@@ -71,25 +83,43 @@ function printDetails(order: OrderForMessage): string[] {
   ]);
 }
 
+function telegramLine(order: OrderForMessage): string | null {
+  const handle = order.client.telegramUsername ? `@${escapeHtml(order.client.telegramUsername)}` : null;
+  if (order.telegramUserId) return `Telegram: ${handle ?? '—'} (ID <code>${order.telegramUserId}</code>)`;
+  return handle ? `Telegram: ${handle}` : null;
+}
+
+function walletLine(order: OrderForMessage): string | null {
+  if (order.source !== 'TELEGRAM_WEB3') return null;
+  const w = order.client.wallet;
+  if (!w?.isVerified) return 'Wallet: not linked';
+  return `Wallet: <code>${escapeHtml(shortAddress(w.address))}</code> (${escapeHtml(networkName(w.chainId))}, verified)`;
+}
+
+function clientLines(order: OrderForMessage): string[] {
+  return [
+    `Name: ${escapeHtml(order.client.name)}`,
+    ...(order.client.email ? [`Email: ${escapeHtml(order.client.email)}`] : []),
+    ...(order.client.phone ? [`Phone: ${escapeHtml(order.client.phone)}`] : []),
+    ...[telegramLine(order), walletLine(order)].filter((l): l is string => Boolean(l)),
+  ];
+}
+
 export function formatNewOrderMessage(order: OrderForMessage, timeZone?: string): string {
+  const header = order.source === 'TELEGRAM_WEB3'
+    ? [`💎 <b>NEW WEB3 ORDER #${order.orderNumber}</b>`, 'Source: Telegram (TELEGRAM_WEB3)']
+    : [`🌐 <b>NEW WEBSITE ORDER #${order.orderNumber}</b>`, 'Source: Website (WEBSITE)'];
   const lines = [
-    `🔔 <b>NEW ORDER #${order.orderNumber}</b>`,
+    ...header,
     '',
     '👤 <b>CLIENT</b>',
-    `Name: ${escapeHtml(order.client.name)}`,
-    `Email: ${escapeHtml(order.client.email)}`,
-    ...(order.client.phone ? [`Phone: ${escapeHtml(order.client.phone)}`] : []),
-    ...(order.client.telegramUsername ? [`Telegram: @${escapeHtml(order.client.telegramUsername)}`] : []),
+    ...clientLines(order),
     '',
     '🖨 <b>PRINT DETAILS</b>',
     ...printDetails(order),
     '',
     '📁 <b>FILES</b>',
     ...(order.files.length ? order.files.map((f) => `${escapeHtml(f.originalName)} (${fileSize(f.fileSize)})`) : ['—']),
-    '',
-    '💰 <b>PRICE</b>',
-    `Estimated: ${escapeHtml(formatMoney(order.estimatedPrice, order.currency))}`,
-    ...(order.finalPrice ? [`Final: ${escapeHtml(formatMoney(order.finalPrice, order.currency))}`] : []),
   ];
   if (order.customerComment) {
     lines.push('', '📝 <b>COMMENT</b>', escapeHtml(order.customerComment.slice(0, 1500)));
@@ -102,16 +132,14 @@ export function formatOrderDetails(order: OrderForMessage, timeZone = 'Europe/Ch
   const lines = [
     `📂 <b>ORDER #${order.orderNumber}</b>`,
     `Status: ${STATUS_LABELS[order.status]}`,
+    `Source: ${SOURCE_LABELS[order.source]}`,
     `Created: ${formatDateTime(order.createdAt, timeZone)}`,
     '',
-    `👤 ${escapeHtml(order.client.name)}`,
+    ...clientLines(order).map((l, i) => (i === 0 ? `👤 ${l.replace(/^Name: /, '')}` : l)),
     '',
     ...printDetails(order),
     '',
     `📁 ${order.files.length ? order.files.map((f) => escapeHtml(f.originalName)).join(', ') : '—'}`,
-    '',
-    `💰 Estimated: ${escapeHtml(formatMoney(order.estimatedPrice, order.currency))}`,
-    `💶 Final: ${order.finalPrice ? escapeHtml(formatMoney(order.finalPrice, order.currency)) : 'not set'}`,
   ];
   if (order.customerComment) lines.push('', `📝 ${escapeHtml(order.customerComment.slice(0, 1500))}`);
   return lines.join('\n');
@@ -121,9 +149,9 @@ export function formatContact(order: OrderForMessage): string {
   return [
     `📞 <b>Contact for #${order.orderNumber}</b>`,
     `Name: ${escapeHtml(order.client.name)}`,
-    `Email: ${escapeHtml(order.client.email)}`,
+    `Email: ${order.client.email ? escapeHtml(order.client.email) : '—'}`,
     `Phone: ${order.client.phone ? escapeHtml(order.client.phone) : '—'}`,
-    `Telegram: ${order.client.telegramUsername ? `@${escapeHtml(order.client.telegramUsername)}` : '—'}`,
+    telegramLine(order) ?? 'Telegram: —',
   ].join('\n');
 }
 
@@ -141,21 +169,18 @@ export function formatStatusChangedMessage(
 }
 
 /**
- * Callback data format: "o:<action>:<orderNumber>[:<arg>]" (max 64 bytes).
- *   v=view a=accept r=reject rc=reject-confirm p=set-price pc=price-confirm
- *   c=contact s=status-menu st=set-status x=cancel
+ * Admin callback data format: "o:<action>:<orderNumber>[:<arg>]" (max 64 bytes).
+ *   v=view a=accept r=reject rc=reject-confirm c=contact s=status-menu st=set-status x=cancel
  */
 export function orderKeyboard(orderNumber: number): InlineKeyboard {
   return new InlineKeyboard()
     .text('📂 View Order', `o:v:${orderNumber}`)
     .row()
-    .text('✅ Accept Order', `o:a:${orderNumber}`)
-    .text('❌ Reject Order', `o:r:${orderNumber}`)
+    .text('✅ Accept', `o:a:${orderNumber}`)
+    .text('❌ Reject', `o:r:${orderNumber}`)
     .row()
-    .text('💰 Set Price', `o:p:${orderNumber}`)
-    .text('📞 Contact Client', `o:c:${orderNumber}`)
-    .row()
-    .text('🔄 Change Status', `o:s:${orderNumber}`);
+    .text('🔄 Change Status', `o:s:${orderNumber}`)
+    .text('📞 Contact Client', `o:c:${orderNumber}`);
 }
 
 export function orderCardKeyboard(orderNumber: number, adminUrl?: string): InlineKeyboard {

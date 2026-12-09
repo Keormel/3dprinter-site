@@ -1,15 +1,17 @@
 # Backend платформы заказа 3D-печати
 
-REST API, Telegram-бот и фоновые воркеры для сайта 3D-печати. Frontend (React/Vite) размещается на Vercel и общается с этим сервером **только по HTTP API**; backend работает на отдельном VPS.
+REST API, Telegram-бот (уведомления админам **и** магазин для клиентов), Telegram Mini App API с привязкой кошелька (SIWE) и фоновые воркеры для сайта 3D-печати. Frontend сайта и Mini App (React/Vite) размещаются на Vercel и общаются с этим сервером **только по HTTP API**; backend работает на отдельном VPS.
+
+**Цен в системе нет.** Платформа принимает заявки, специалист сам связывается с клиентом. Нет расчёта стоимости, финальных цен, статусов оплаты, валюты, выручки и криптоплатежей. Web3 используется только для подтверждённой привязки кошелька к профилю клиента.
 
 ```
- Vercel (frontend)  ──HTTPS──►  Caddy (TLS) ──► api     (Express + Socket.IO)
-                                                │
- Браузер ──PUT (pre-signed URL)──► Cloudflare R2 (приватный бакет)
-                                                │
-                     PostgreSQL ◄── api / bot / worker ──► Redis (очереди, rate limit, pub/sub)
-                                                │
- Telegram ◄──── bot (long polling, команды/кнопки)    worker (доставка уведомлений, очистка)
+ Vercel (сайт + Mini App) ──HTTPS──►  Caddy (TLS) ──► api     (Express + Socket.IO)
+                                                       │
+ Браузер ──PUT (pre-signed URL)──► Cloudflare R2 (приватный бакет) ◄── bot (файлы из Telegram)
+                                                       │
+                     PostgreSQL ◄── api / bot / worker ──► Redis (очереди, rate limit, pub/sub, SIWE nonce)
+                                                       │
+ Telegram ◄──── bot (long polling: админ-команды + клиентский магазин)   worker (уведомления, очистка)
 ```
 
 **Стек:** Node.js 24 · TypeScript · Express 5 · PostgreSQL 17 + Prisma 7 · Redis + BullMQ · Socket.IO · grammY · Zod (валидация + OpenAPI) · Argon2id · JWT · Pino · AWS SDK v3 (S3/R2) · Docker Compose + Caddy · Vitest.
@@ -31,17 +33,19 @@ server/
       middleware/                   auth, CSRF, rate limit, request id/логирование, ошибки
       http/                         формат ответов, парсинг входных данных
     database/prisma.ts              Prisma Client (pg adapter)
-    lib/                            logger, Redis, ошибки, деньги (decimal.js), crypto
+    lib/                            logger, Redis, ошибки, crypto
     modules/
       auth/        вход, refresh-ротация, logout, /me
       admins/      управление админами + журнал аудита (API)
       orders/      создание, отслеживание, админ-операции, state machine статусов, CSV
       clients/     клиенты
       materials/   каталог материалов и цветов
-      pricing/     движок предварительного расчёта, правила ценообразования
       uploads/     pre-signed загрузки, проверка содержимого файлов, скачивание
       notifications/ outbox, очередь BullMQ, доставка, ретраи
-      telegram/    бот (команды, кнопки, пошаговая установка цены), форматирование
+      telegram/    бот: админ-команды и кнопки, форматирование уведомлений
+      telegram-commerce/  клиентский магазин в боте (FSM заказа), Telegram-профили,
+                   проверка initData Mini App, API Mini App (/telegram/*)
+      web3/        сети (Base), SIWE nonce/verify, кошельки клиентов (/web3/*)
       analytics/   дашборд
       settings/    настройки
       audit/       запись audit log
@@ -52,6 +56,7 @@ server/
   prisma/          schema.prisma, migrations/, seed.ts
   tests/           unit + интеграционные тесты (реальные Postgres/Redis/S3)
   deploy/          Caddyfile, backup.sh, init-скрипт тестовой БД
+../miniapp/        Telegram Mini App (React + wagmi/viem): Мои заказы, отслеживание, кошелёк
   scripts/         storage-init.ts (бакет + CORS), export-openapi.ts
   Dockerfile  docker-compose.yml (prod)  docker-compose.dev.yml (локальная инфраструктура)
   .env.example
@@ -62,15 +67,14 @@ server/
 ## Что реализовано
 
 **Заказы**
-- `POST /orders` в одной транзакции: клиент (поиск по e-mail, существующие данные не перезаписываются), заказ, позиции со снимками материала и цены, привязка файлов, история статусов, outbox-уведомление.
+- Единый конвейер создания заказа (`placeOrder`) для сайта, бота и Mini App. В одной транзакции: клиент (для сайта — поиск по e-mail, существующие данные не перезаписываются), заказ с источником `source` (`WEBSITE` / `TELEGRAM_WEB3`), позиции со снимком материала, привязка файлов, история статусов, outbox-уведомление.
 - Защита от дублей через обязательный `Idempotency-Key`. Повтор запроса, в том числе одновременный двойной клик, возвращает тот же ответ, а ключ с другим телом запроса даёт 422.
-- State machine статусов `NEW → REVIEWING → QUOTED → AWAITING_PAYMENT → PAID → IN_PRODUCTION → COMPLETED → SHIPPED` (+ `CANCELLED`):
+- State machine статусов `NEW → REVIEWING → IN_PRODUCTION → COMPLETED → SHIPPED` (+ `CANCELLED` из NEW/REVIEWING/IN_PRODUCTION):
   - смена статуса идёт через единый сервис с проверкой перехода и роли;
   - optimistic locking: два одновременных изменения не перетирают друг друга;
-  - обязательная финальная цена для QUOTED/AWAITING_PAYMENT/PAID;
-  - цена блокируется начиная с PAID.
+  - при смене статуса заказа из Telegram клиент получает сообщение в свой чат (таймлайн, без внутренних комментариев).
 - Каждое изменение пишется в `OrderStatusHistory` и `AuditLog`.
-- Админ-список: пагинация, поиск (номер `#1024`, имя, e-mail, телефон), фильтры (статус, оплата, материал, даты, клиент), сортировка. Также детали, заметки, история, мягкое удаление и потоковый CSV-экспорт с защитой от formula injection.
+- Админ-список: пагинация, поиск (номер `#1024`, имя, e-mail, телефон, Telegram username), фильтры (статус, источник, материал, даты, клиент), сортировка. Также детали, заметки, история, мягкое удаление и потоковый CSV-экспорт с защитой от formula injection.
 - Публичное отслеживание по криптостойкому токену (в БД хранится только его хеш). Внутренние комментарии, данные администраторов и внутренние ID не показываются. Ссылку можно перевыпустить.
 
 **Авторизация и безопасность**
@@ -91,18 +95,26 @@ server/
 - Админам выдаются временные ссылки на скачивание (5 минут, с записью в аудит).
 - Незавершённые загрузки удаляются автоматически.
 
-**Цены**
-- Расчёт только на сервере, decimal-арифметика, деньги хранятся как `Decimal(12,2)`.
-- Факторы: материал, цвет (наценка), количество (скидки), качество, высота слоя, заполнение, вес, время печати, постобработка, setup fee, минимальная сумма.
-- Оценка всегда помечена как **предварительная**. Без слайсера сервер не знает реальный расход материала, поэтому используется вес от клиента или вес по умолчанию, а финальную цену подтверждает администратор.
-- Правила ценообразования версионируются, активным может быть только одно (уникальный индекс). Конфигурация копируется в каждую позицию заказа, поэтому изменение правил не меняет существующие заказы.
-
-**Telegram-бот**
-- Работает отдельным процессом (long polling). Доступ только для `TELEGRAM_ADMIN_IDS`; если Telegram-аккаунт привязан к админу, учитываются его роль и статус активности.
-- Уведомление о новом заказе в заданном формате; кнопки: View, Accept, Reject (с подтверждением), Set Price, Contact Client, Change Status.
-- Команды `/start /help /orders /new /order N /stats /cancel`.
-- Установка цены идёт по шагам: ввод значения, проверка, подтверждение (callback сверяется с сохранённым значением).
+**Telegram-бот: админ-часть**
+- Работает отдельным процессом (long polling). Админ-команды и кнопки доступны только `TELEGRAM_ADMIN_IDS`; если Telegram-аккаунт привязан к админу, учитываются его роль и статус активности.
+- Уведомление о новом заказе с указанием источника: `🌐 NEW WEBSITE ORDER` или `💎 NEW WEB3 ORDER` (Telegram ID, username, привязанный кошелёк). Кнопки: View, Accept, Reject (с подтверждением), Change Status, Contact Client.
+- Команды `/start /help /orders /new /order N /stats /cancel` (у клиентов `/orders` и `/order N` показывают только их собственные заказы).
 - Все действия проходят через те же сервисы, что и REST API: история, аудит и real-time обновление дашборда работают одинаково.
+
+**Telegram-бот: магазин для клиентов**
+- `/start` → приветствие и меню: Order 3D Print, My Orders, My Wallet, About, Support.
+- Пошаговое оформление (FSM в таблице `telegram_sessions`): имя → e-mail → телефон (можно пропустить, телефон — кнопкой «поделиться контактом», только собственный) → загрузка модели **файлом** → материал → цвет → количество / качество / заполнение / постобработка → комментарий → сводка → отправка. Есть «Назад», «Изменить», «Отмена», продолжение черновика, истечение по неактивности (`TELEGRAM_SESSION_TTL`).
+- Файл скачивается через Bot API (лимит Telegram — 20 МБ; для больших файлов бот предлагает сайт), проверяется по сигнатурам как на сайте и сохраняется в S3 как `UploadedFile` с владельцем-Telegram-пользователем.
+- Каждая кнопка несёт номер ревизии сессии: устаревшие и повторные нажатия отклоняются, двойная отправка заказа невозможна (плюс идемпотентность по ID черновика).
+- Профиль клиента создаётся один на Telegram-аккаунт (`telegram_users` → `clients`). Чужой e-mail занять нельзя — профили сайта и Telegram не склеиваются.
+- My Orders и отслеживание с таймлайном; уведомления клиенту о смене статуса (отключаются настройкой `notifications.notifyClientsOnStatusChange`).
+
+**Telegram Mini App и кошелёк (Web3)**
+- `POST /telegram/auth/verify` проверяет `initData` по алгоритму Telegram (HMAC-SHA256 с ключом из токена бота, constant-time сравнение, срок `auth_date`) и выдаёт короткоживущий токен сессии Mini App (отдельная audience — к админ-API не подходит и наоборот). Токен бота на frontend не попадает.
+- Mini App API: создание заказа (те же pre-signed загрузки, `Idempotency-Key` в пространстве конкретного пользователя), список и детали **только своих** заказов (чужие — 404), профиль.
+- Привязка кошелька по SIWE (EIP-4361): одноразовый nonce в Redis, привязанный к Telegram-пользователю (10 мин, атомарно погашается); проверяются domain, URI, версия, сеть (Base / Base Sepolia), statement, `issuedAt`, обязательный `expirationTime` (≤ 15 мин), подпись. Обычные кошельки проверяются офлайн, смарт-кошельки (ERC-1271/6492) — через RPC, если он задан.
+- Один адрес — один клиент (уникальность без учёта регистра); смена и отключение кошелька пишутся в аудит.
+- Приватные ключи и seed-фразы никогда не запрашиваются; транзакции не подписываются.
 - Надёжная доставка:
   - transactional outbox + BullMQ;
   - 10 попыток с exponential backoff (5 с → 30 мин), с учётом `retry_after` при ответе 429;
@@ -114,7 +126,7 @@ server/
 
 **Real-time:** Socket.IO, namespace `/admin`, авторизация по access token. Пользователь попадает в комнаты по своим правам, события содержат только сводку. Есть `auth.expired` / `auth.refresh` без переподключения.
 
-**Админ API:** дашборд (итоги, статусы, выручка по дням/неделям/месяцам, популярные материалы, последние заказы; период 7d/30d/90d/365d/all или from/to), клиенты, материалы (материал, на который ссылаются заказы, архивируется, а не удаляется), правила цен, настройки, админы, журнал аудита, уведомления.
+**Админ API:** дашборд (итоги по статусам, разбивка по статусам и источникам, количество заказов по дням/неделям/месяцам, популярные материалы, последние заказы; период 7d/30d/90d/365d/all или from/to), клиенты (с Telegram ID и кошельком), материалы (материал, на который ссылаются заказы, архивируется, а не удаляется), настройки, админы, журнал аудита, уведомления.
 
 **Эксплуатация:** `/health` и `/ready` (БД, Redis, хранилище), Swagger UI на `/api/docs` (в production — только с Basic auth, иначе отключён), Docker Compose с автоперезапуском, Caddy с автоматическим HTTPS, ежедневные бэкапы PostgreSQL с ротацией, очистка устаревших данных.
 
@@ -131,10 +143,15 @@ server/
 | POST | `/api/v1/auth/refresh`, `/api/v1/auth/logout` | refresh cookie + `X-Requested-With` |
 | GET | `/api/v1/auth/me` | Bearer |
 | GET | `/api/v1/materials`, `/api/v1/materials/:idOrSlug` | публично |
-| POST | `/api/v1/pricing/estimate` | публично |
 | POST | `/api/v1/uploads/presign`, `/api/v1/uploads/confirm` | публично (upload token) |
 | POST | `/api/v1/orders` | публично, `Idempotency-Key` |
 | GET | `/api/v1/orders/track/:token` | публично (токен) |
+| POST | `/api/v1/telegram/auth/verify` | публично (`initData` от Telegram) |
+| POST/GET | `/api/v1/telegram/orders`, GET `/telegram/orders/:id` | сессия Mini App (свои заказы) |
+| GET | `/api/v1/telegram/me` | сессия Mini App |
+| GET | `/api/v1/web3/networks` | публично |
+| POST | `/api/v1/web3/auth/nonce`, `/api/v1/web3/auth/verify` | сессия Mini App |
+| GET/DELETE | `/api/v1/web3/wallet` | сессия Mini App |
 | GET | `/api/v1/admin/dashboard` | dashboard:read |
 | GET | `/api/v1/admin/orders`, `/admin/orders/:id`, `/admin/orders/:id/history` | orders:read |
 | GET | `/api/v1/admin/orders/export` | orders:export |
@@ -146,13 +163,12 @@ server/
 | GET | `/api/v1/admin/uploads/:id/download` | uploads:download |
 | GET/PATCH | `/api/v1/admin/clients`, `/:id`, `/:id/orders` | clients:read / clients:update |
 | GET/POST/PATCH/DELETE | `/api/v1/admin/materials[/:id]`, `POST /:id/restore` | materials:read / materials:write |
-| GET/POST/PATCH | `/api/v1/admin/pricing-rules[/:id]`, `POST /:id/activate` | pricing:read / pricing:write |
 | GET/PATCH | `/api/v1/admin/settings` | settings:read / settings:write |
 | GET/POST/PATCH | `/api/v1/admin/admins[/:id]` | admins:manage |
 | GET | `/api/v1/admin/audit-logs` | audit:read |
 | GET | `/api/v1/admin/notifications`, `POST /:id/retry` | notifications:read / notifications:manage |
 
-**Роли:** SUPER_ADMIN — всё. ADMIN — заказы, клиенты, материалы, цены, уведомления; настройки только на чтение; без управления админами и без аудита. MANAGER — просмотр заказов, клиентов и материалов, заметки, скачивание файлов, статусы `REVIEWING / IN_PRODUCTION / COMPLETED / SHIPPED`. Таблица прав: `src/common/auth/permissions.ts`.
+**Роли:** SUPER_ADMIN — всё. ADMIN — заказы, клиенты, материалы, уведомления; настройки только на чтение; без управления админами и без аудита. MANAGER — просмотр заказов, клиентов и материалов, заметки, скачивание файлов, статусы `REVIEWING / IN_PRODUCTION / COMPLETED / SHIPPED`. Таблица прав: `src/common/auth/permissions.ts`.
 
 **Socket.IO** (`/admin`): `order.created`, `order.updated`, `order.status.changed`, `order.deleted`, `notification.created`, `dashboard.updated`, служебные `ready`, `auth.expired`.
 
@@ -168,7 +184,7 @@ npm ci
 docker compose -f docker-compose.dev.yml up -d   # Postgres :5432, Redis :6379, S3 (RustFS) :9000
 cp .env.example .env                              # для локальной разработки см. значения ниже
 npx prisma migrate deploy
-npm run db:seed                                   # админ из SEED_SUPER_ADMIN_*, материалы PLA/PETG/ABS, правило цен
+npm run db:seed                                   # админ из SEED_SUPER_ADMIN_*, материалы PLA/PETG/ABS
 npm run storage:init                              # бакет + CORS
 
 npm run dev:api      # http://localhost:4000, документация: http://localhost:4000/api/docs
@@ -233,6 +249,15 @@ cd server && docker compose up -d --build   # migrate → затем перез�
 3. Каждый админ один раз открывает бота и нажимает **/start**: бот не может писать пользователю первым.
 4. `docker compose up -d bot worker`. Бот (команды, кнопки) и доставка уведомлений — два разных процесса.
 5. Необязательно: чтобы действия в боте записывались на конкретного админа (его роль, имя в истории), укажите его Telegram ID через `PATCH /api/v1/admin/admins/:id` с полем `{ "telegramUserId": "123456789" }`.
+6. Тексты меню клиента настраиваются в `PATCH /api/v1/admin/settings`: `business.companyName`, `business.about`, `business.supportTelegram` (username поддержки), `business.contactEmail`.
+
+Список команд бот регистрирует сам при запуске: клиентам — `/start /orders /help /cancel`, админам (в их чатах) — полный набор.
+
+**Mini App (необязательно, нужен для привязки кошелька и удобного просмотра заказов)**
+1. Задеплойте `miniapp/` на Vercel (см. `miniapp/README.md`) и получите https-адрес, например `https://app.example.com`.
+2. На сервере: `MINIAPP_URL=https://app.example.com`, при необходимости `WEB3_CHAIN_IDS`, `WEB3_RPC_URL_BASE`. Перезапустите api и bot.
+3. В @BotFather: `/mybots` → бот → **Bot Settings → Configure Mini App → Enable Mini App** и укажите тот же URL. Там же можно настроить **Menu Button** с этим URL.
+4. Кнопки «📱 Open in app» и «🪙 Connect Wallet» появятся в боте автоматически.
 
 Для одного токена допускается **только один** процесс бота (особенность long polling в Telegram). Недоставленные уведомления видны в `GET /api/v1/admin/notifications?status=FAILED`, повторная отправка — `POST …/:id/retry`.
 
@@ -240,7 +265,7 @@ cd server && docker compose up -d --build   # migrate → затем перез�
 
 ## Настройка PostgreSQL и Storage
 
-**PostgreSQL** поднимается в составе `docker-compose.yml` (volume `pgdata`, наружу порт не открыт). Для управляемой БД (Neon, Supabase, RDS и т. п.) удалите сервисы `postgres`/`backup` и укажите `DATABASE_URL` в секции `environment` сервисов. Схема и ограничения описаны в `prisma/schema.prisma` и `prisma/migrations/`: внешние ключи с Restrict/Cascade, индексы, уникальные ограничения, CHECK для денег и количеств, частичный уникальный индекс для активного правила цен.
+**PostgreSQL** поднимается в составе `docker-compose.yml` (volume `pgdata`, наружу порт не открыт). Для управляемой БД (Neon, Supabase, RDS и т. п.) удалите сервисы `postgres`/`backup` и укажите `DATABASE_URL` в секции `environment` сервисов. Схема и ограничения описаны в `prisma/schema.prisma` и `prisma/migrations/`: внешние ключи с Restrict/Cascade, индексы, уникальные ограничения, CHECK для количеств, CHECK на согласованность источника заказа и Telegram ID, на формат адреса кошелька, уникальный индекс адреса без учёта регистра.
 
 **Cloudflare R2**
 1. R2 → Create bucket (например, `printshop-uploads`); публичный доступ **не включайте**.
@@ -263,13 +288,14 @@ cd server && docker compose up -d --build   # migrate → затем перез�
 
 ## Переменные окружения
 
-Полный список с описанием и примерами форматов — в [`.env.example`](.env.example). Обязательные для production: `NODE_ENV`, `API_BASE_URL`, `FRONTEND_URL`, `CORS_ORIGINS`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `COOKIE_SECURE=true`, `POSTGRES_*`, `REDIS_PASSWORD`, `S3_*`, `API_DOMAIN`, `ACME_EMAIL`. Для Telegram: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_IDS`. Для документации: `DOCS_USERNAME`, `DOCS_PASSWORD`. Приложение не запускается, если конфигурация неверна, и называет проблемную переменную, не выводя её значения.
+Полный список с описанием и примерами форматов — в [`.env.example`](.env.example). Обязательные для production: `NODE_ENV`, `API_BASE_URL`, `FRONTEND_URL`, `CORS_ORIGINS`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `COOKIE_SECURE=true`, `POSTGRES_*`, `REDIS_PASSWORD`, `S3_*`, `API_DOMAIN`, `ACME_EMAIL`. Для Telegram: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_IDS`. Для Mini App и кошельков: `MINIAPP_URL` (+ необязательные `WEB3_*`). Для документации: `DOCS_USERNAME`, `DOCS_PASSWORD`. Приложение не запускается, если конфигурация неверна, и называет проблемную переменную, не выводя её значения.
 
 ---
 
 ## Ограничения
 
-- Стоимость — только предварительная оценка: анализ геометрии и слайсинг не выполняются.
-- Онлайн-оплата не подключена: статус оплаты меняется вручную (`paymentStatus` / статус `PAID`).
-- Уведомления клиентам (e-mail) не отправляются; канал уведомлений расширяемый (`NotificationChannel`).
+- Цен и оплаты нет по решению владельца: стоимость обсуждается со специалистом напрямую. Криптоплатежи из спецификации Web3 не реализованы — кошелёк только привязывается.
+- Загрузка моделей в боте ограничена 20 МБ (лимит Bot API); большие файлы — через сайт.
+- Уведомления клиентам: в Telegram (для заказов из бота/Mini App). E-mail не отправляется; канал уведомлений расширяемый (`NotificationChannel`).
+- Оформление заказа внутри Mini App (форма) не сделано: API `POST /telegram/orders` готов, а заказ оформляется в диалоге бота.
 - Внешний error-tracker (Sentry и т. п.) не подключён: все необработанные ошибки проходят через `src/lib/error-reporter.ts`, и подключить его можно в одном месте.

@@ -4,7 +4,6 @@ import { randomUUID } from 'node:crypto';
 import { prisma } from '../src/database/prisma.js';
 import { redis } from '../src/lib/redis.js';
 import { hashPassword } from '../src/modules/auth/password.js';
-import { DEFAULT_PRICING_CONFIG } from '../src/modules/pricing/pricing.config.js';
 import { invalidateSettingsCache } from '../src/modules/settings/settings.service.js';
 import { createApp } from '../src/app.js';
 
@@ -22,15 +21,15 @@ export function getApp(): Express {
 }
 
 const COLORS = [
-  { code: 'white', name: 'White', hex: '#ffffff', surchargePercent: 0, available: true },
-  { code: 'black', name: 'Black', hex: '#000000', surchargePercent: 0, available: true },
-  { code: 'gold', name: 'Gold', hex: '#d4af37', surchargePercent: 20, available: true },
-  { code: 'retired', name: 'Retired', hex: '#123456', surchargePercent: 0, available: false },
+  { code: 'white', name: 'White', hex: '#ffffff', available: true },
+  { code: 'black', name: 'Black', hex: '#000000', available: true },
+  { code: 'gold', name: 'Gold', hex: '#d4af37', available: true },
+  { code: 'retired', name: 'Retired', hex: '#123456', available: false },
 ];
 
 let cachedHash: string | undefined;
 
-/** Wipes all tables and Redis test DB, then seeds admins, materials and pricing. */
+/** Wipes all tables and Redis test DB, then seeds admins and materials. */
 export async function resetDatabase(): Promise<void> {
   const tables = await prisma.$queryRaw<{ tablename: string }[]>`
     SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
@@ -49,12 +48,11 @@ export async function resetDatabase(): Promise<void> {
   });
   await prisma.material.createMany({
     data: [
-      { slug: 'pla', name: 'PLA', pricePerGram: '0.0500', colors: COLORS, sortOrder: 1 },
-      { slug: 'petg', name: 'PETG', pricePerGram: '0.0600', colors: COLORS, sortOrder: 2 },
-      { slug: 'nylon', name: 'Nylon', pricePerGram: '0.1000', colors: COLORS, available: false, sortOrder: 3 },
+      { slug: 'pla', name: 'PLA', colors: COLORS, sortOrder: 1 },
+      { slug: 'petg', name: 'PETG', colors: COLORS, sortOrder: 2 },
+      { slug: 'nylon', name: 'Nylon', colors: COLORS, available: false, sortOrder: 3 },
     ],
   });
-  await prisma.pricingRule.create({ data: { name: 'Default', configuration: DEFAULT_PRICING_CONFIG, isActive: true } });
 }
 
 export async function login(email: string, password = PASSWORD) {

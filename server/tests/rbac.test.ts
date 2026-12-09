@@ -22,7 +22,6 @@ const ADMIN_ENDPOINTS: [string, string][] = [
   ['get', '/api/v1/admin/admins'],
   ['get', '/api/v1/admin/audit-logs'],
   ['get', '/api/v1/admin/notifications'],
-  ['get', '/api/v1/admin/pricing-rules'],
 ];
 
 describe('admin endpoints require authentication', () => {
@@ -41,7 +40,7 @@ describe('permission checks', () => {
     expect((await request(app).get('/api/v1/admin/materials').set(auth)).status).toBe(200);
 
     const denied = [
-      request(app).post('/api/v1/admin/materials').set(auth).send({ slug: 'x', name: 'X', pricePerGram: '1' }),
+      request(app).post('/api/v1/admin/materials').set(auth).send({ slug: 'x', name: 'X' }),
       request(app).patch('/api/v1/admin/settings').set(auth).send({ orders: { maxFilesPerOrder: 3 } }),
       request(app).get('/api/v1/admin/settings').set(auth),
       request(app).get('/api/v1/admin/admins').set(auth),
@@ -54,15 +53,15 @@ describe('permission checks', () => {
     }
   });
 
-  it('MANAGER can move orders through production but cannot cancel, quote or delete', async () => {
+  it('MANAGER can move orders through production but cannot cancel, edit or delete', async () => {
     const { order } = await createOrder();
     const auth = { Authorization: `Bearer ${t.manager}` };
     const ok = await request(app).patch(`/api/v1/admin/orders/${order.id}/status`).set(auth).send({ status: 'REVIEWING' });
     expect(ok.status).toBe(200);
     const cancel = await request(app).patch(`/api/v1/admin/orders/${order.id}/status`).set(auth).send({ status: 'CANCELLED' });
     expect(cancel.status).toBe(403);
-    const price = await request(app).patch(`/api/v1/admin/orders/${order.id}`).set(auth).send({ finalPrice: '10.00' });
-    expect(price.status).toBe(403);
+    const edit = await request(app).patch(`/api/v1/admin/orders/${order.id}`).set(auth).send({ adminComment: 'x' });
+    expect(edit.status).toBe(403);
     const del = await request(app).delete(`/api/v1/admin/orders/${order.id}`).set(auth);
     expect(del.status).toBe(403);
   });
@@ -72,7 +71,7 @@ describe('permission checks', () => {
     expect((await request(app).get('/api/v1/admin/settings').set(auth)).status).toBe(200);
     expect((await request(app).patch('/api/v1/admin/settings').set(auth).send({ orders: { maxFilesPerOrder: 3 } })).status).toBe(403);
     expect((await request(app).get('/api/v1/admin/admins').set(auth)).status).toBe(403);
-    expect((await request(app).post('/api/v1/admin/materials').set(auth).send({ slug: 'resin', name: 'Resin', pricePerGram: '0.2' })).status).toBe(201);
+    expect((await request(app).post('/api/v1/admin/materials').set(auth).send({ slug: 'resin', name: 'Resin' })).status).toBe(201);
   });
 
   it('SUPER_ADMIN can manage admins; new admins can log in; deactivation revokes sessions', async () => {

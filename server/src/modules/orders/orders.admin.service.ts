@@ -1,7 +1,6 @@
 import type { z } from 'zod';
 import { prisma, Prisma } from '../../database/prisma.js';
 import { Errors } from '../../lib/errors.js';
-import { moneyString, toMoney } from '../../lib/money.js';
 import { randomToken, sha256 } from '../../lib/crypto.js';
 import type { Actor } from '../../common/http/types.js';
 import { canSetStatus } from '../../common/auth/permissions.js';
@@ -9,7 +8,7 @@ import { audit } from '../audit/audit.service.js';
 import { publishOrderEvent } from '../../websocket/events.js';
 import { findMaterial } from '../materials/materials.service.js';
 import { toPublicUpload } from '../uploads/uploads.service.js';
-import { PRICE_LOCKED, STATUS_TRANSITIONS } from './order-status.js';
+import { STATUS_TRANSITIONS } from './order-status.js';
 import { trackingUrl } from './orders.service.js';
 import type { OrderListQuery, UpdateOrderBody } from './orders.schemas.js';
 import type { OrderStatus } from '../../generated/prisma/enums.js';
@@ -27,7 +26,7 @@ export async function buildOrderWhere(q: Omit<ListQuery, 'page' | 'pageSize'>): 
   const and: Prisma.OrderWhereInput[] = [{ deletedAt: null }];
 
   if (q.status?.length) and.push({ status: { in: q.status as OrderStatus[] } });
-  if (q.paymentStatus?.length) and.push({ paymentStatus: { in: q.paymentStatus } });
+  if (q.source?.length) and.push({ source: { in: q.source } });
   if (q.clientId) and.push({ clientId: q.clientId });
   if (q.dateFrom) and.push({ createdAt: { gte: startOfDay(q.dateFrom) } });
   if (q.dateTo) and.push({ createdAt: { lte: endOfDay(q.dateTo) } });
@@ -45,6 +44,7 @@ export async function buildOrderWhere(q: Omit<ListQuery, 'page' | 'pageSize'>): 
       { client: { name: { contains: term, mode: 'insensitive' } } },
       { client: { email: { contains: term, mode: 'insensitive' } } },
       { client: { phone: { contains: term } } },
+      { client: { telegramUsername: { contains: term.replace(/^@/, ''), mode: 'insensitive' } } },
     ];
     if (numeric) or.unshift({ orderNumber: Number(numeric[1]) });
     and.push({ OR: or });
@@ -53,7 +53,7 @@ export async function buildOrderWhere(q: Omit<ListQuery, 'page' | 'pageSize'>): 
 }
 
 const listInclude = {
-  client: { select: { id: true, name: true, email: true, phone: true } },
+  client: { select: { id: true, name: true, email: true, phone: true, telegramUsername: true } },
   items: { select: { materialNameSnapshot: true, quantity: true } },
   _count: { select: { files: true } },
 } satisfies Prisma.OrderInclude;
@@ -65,10 +65,7 @@ export function toOrderSummary(o: ListRow) {
     id: o.id,
     orderNumber: o.orderNumber,
     status: o.status,
-    paymentStatus: o.paymentStatus,
-    estimatedPrice: moneyString(o.estimatedPrice)!,
-    finalPrice: moneyString(o.finalPrice),
-    currency: o.currency,
+    source: o.source,
     createdAt: o.createdAt,
     updatedAt: o.updatedAt,
     client: o.client,
@@ -112,7 +109,12 @@ export async function getOrderDetail(id: string, viewerRole?: Parameters<typeof 
   const o = await prisma.order.findFirst({
     where: { id, deletedAt: null },
     include: {
-      client: { select: { id: true, name: true, email: true, phone: true, telegramUsername: true } },
+      client: {
+        select: {
+          id: true, name: true, email: true, phone: true, telegramUsername: true,
+          wallet: { select: { address: true, chainId: true, verifiedAt: true, isVerified: true } },
+        },
+      },
       items: true,
       files: { orderBy: { createdAt: 'asc' } },
       notes: { orderBy: { createdAt: 'desc' }, include: { admin: { select: { id: true, name: true } } } },
@@ -125,18 +127,20 @@ export async function getOrderDetail(id: string, viewerRole?: Parameters<typeof 
     id: o.id,
     orderNumber: o.orderNumber,
     status: o.status,
-    paymentStatus: o.paymentStatus,
-    estimatedPrice: moneyString(o.estimatedPrice)!,
-    finalPrice: moneyString(o.finalPrice),
-    currency: o.currency,
+    source: o.source,
+    telegramUserId: o.telegramUserId?.toString() ?? null,
+    wallet: o.client.wallet?.isVerified
+      ? { address: o.client.wallet.address, chainId: o.client.wallet.chainId, verifiedAt: o.client.wallet.verifiedAt }
+      : null,
     customerComment: o.customerComment,
     adminComment: o.adminComment,
-    priceConfirmedAt: o.priceConfirmedAt,
     completedAt: o.completedAt,
     createdAt: o.createdAt,
     updatedAt: o.updatedAt,
     allowedTransitions: STATUS_TRANSITIONS[o.status].filter((s) => !viewerRole || canSetStatus(viewerRole, s)),
-    client: o.client,
+    client: {
+      id: o.client.id, name: o.client.name, email: o.client.email, phone: o.client.phone, telegramUsername: o.client.telegramUsername,
+    },
     items: o.items.map((i) => ({
       id: i.id,
       materialId: i.materialId,
@@ -147,10 +151,6 @@ export async function getOrderDetail(id: string, viewerRole?: Parameters<typeof 
       infillPercentage: i.infillPercentage,
       layerHeight: Number(i.layerHeight),
       additionalOptions: i.additionalOptions as Record<string, unknown>,
-      estimatedWeightGrams: i.estimatedWeightGrams?.toFixed(2) ?? null,
-      estimatedPrice: moneyString(i.estimatedPrice)!,
-      finalPrice: moneyString(i.finalPrice),
-      pricingBreakdown: i.pricingBreakdown,
     })),
     files: o.files.map(toPublicUpload),
     notes: o.notes.map((n) => ({ id: n.id, content: n.content, createdAt: n.createdAt, admin: n.admin })),
@@ -160,52 +160,10 @@ export async function getOrderDetail(id: string, viewerRole?: Parameters<typeof 
 
 export async function updateOrder(id: string, body: z.output<typeof UpdateOrderBody>, actor: Actor) {
   const result = await prisma.$transaction(async (tx) => {
-    const order = await tx.order.findFirst({ where: { id, deletedAt: null }, include: { items: { select: { id: true } } } });
+    const order = await tx.order.findFirst({ where: { id, deletedAt: null } });
     if (!order) throw Errors.notFound('ORDER_NOT_FOUND', 'Order not found');
-
-    const priceChange = body.finalPrice !== undefined || body.items?.length;
-    if (priceChange && PRICE_LOCKED.has(order.status)) {
-      throw Errors.unprocessable('PRICE_LOCKED', `The price cannot be changed once the order is ${order.status}`);
-    }
-    if (body.finalPrice === null && ['QUOTED', 'AWAITING_PAYMENT'].includes(order.status)) {
-      throw Errors.unprocessable('FINAL_PRICE_REQUIRED', 'A quoted order must keep a final price');
-    }
-
-    const data: Prisma.OrderUpdateInput = {};
-    if (body.adminComment !== undefined) data.adminComment = body.adminComment;
-    if (body.paymentStatus !== undefined) data.paymentStatus = body.paymentStatus;
-    if (body.finalPrice !== undefined) {
-      data.finalPrice = body.finalPrice === null ? null : toMoney(body.finalPrice).toFixed(2);
-      // A price change on a quoted order counts as re-confirmation.
-      if (body.finalPrice !== null && ['QUOTED', 'AWAITING_PAYMENT'].includes(order.status)) data.priceConfirmedAt = new Date();
-    }
-
-    if (body.items?.length) {
-      const own = new Set(order.items.map((i) => i.id));
-      for (const item of body.items) {
-        if (!own.has(item.id)) throw Errors.unprocessable('ITEM_NOT_IN_ORDER', `Item ${item.id} does not belong to this order`);
-        await tx.orderItem.update({
-          where: { id: item.id },
-          data: { finalPrice: item.finalPrice === null ? null : toMoney(item.finalPrice).toFixed(2) },
-        });
-      }
-    }
-
-    const updated = await tx.order.update({ where: { id }, data });
-    await audit(
-      actor,
-      {
-        action: 'order.update',
-        entityType: 'order',
-        entityId: id,
-        metadata: {
-          fields: Object.keys(body),
-          ...(body.finalPrice !== undefined ? { finalPrice: { from: moneyString(order.finalPrice), to: body.finalPrice } } : {}),
-          ...(body.paymentStatus ? { paymentStatus: { from: order.paymentStatus, to: body.paymentStatus } } : {}),
-        },
-      },
-      tx,
-    );
+    const updated = await tx.order.update({ where: { id }, data: { adminComment: body.adminComment } });
+    await audit(actor, { action: 'order.update', entityType: 'order', entityId: id, metadata: { fields: Object.keys(body) } }, tx);
     return updated;
   });
 
@@ -213,17 +171,10 @@ export async function updateOrder(id: string, body: z.output<typeof UpdateOrderB
     id: result.id,
     orderNumber: result.orderNumber,
     status: result.status,
-    paymentStatus: result.paymentStatus,
-    finalPrice: moneyString(result.finalPrice),
     updatedAt: result.updatedAt,
     fields: Object.keys(body),
   });
   return getOrderDetail(id, actor.role);
-}
-
-/** Convenience used by Telegram "Set price": validated, audited, synced. */
-export async function setFinalPrice(id: string, price: string, actor: Actor) {
-  return updateOrder(id, { finalPrice: price }, actor);
 }
 
 /** Soft delete — keeps history, files and audit trail intact. */
@@ -276,8 +227,8 @@ export async function rotateTrackingToken(orderId: string, actor: Actor) {
 // ───────────── CSV export ─────────────
 
 const CSV_COLUMNS = [
-  'orderNumber', 'createdAt', 'status', 'paymentStatus', 'clientName', 'clientEmail', 'clientPhone',
-  'materials', 'totalQuantity', 'estimatedPrice', 'finalPrice', 'currency', 'fileCount', 'completedAt',
+  'orderNumber', 'createdAt', 'status', 'source', 'clientName', 'clientEmail', 'clientPhone', 'clientTelegram',
+  'materials', 'totalQuantity', 'fileCount', 'completedAt',
 ] as const;
 
 /** Escapes a CSV cell and neutralizes spreadsheet formula injection (=, +, -, @ …). */
@@ -307,8 +258,9 @@ export async function* exportOrdersCsv(q: Omit<ListQuery, 'page' | 'pageSize'>):
     for (const o of rows) {
       const s = toOrderSummary(o);
       yield [
-        s.orderNumber, s.createdAt, s.status, s.paymentStatus, s.client.name, s.client.email, s.client.phone,
-        s.materials.join(' / '), s.totalQuantity, s.estimatedPrice, s.finalPrice, s.currency, s.fileCount, o.completedAt,
+        s.orderNumber, s.createdAt, s.status, s.source, s.client.name, s.client.email, s.client.phone,
+        s.client.telegramUsername ? `@${s.client.telegramUsername}` : null,
+        s.materials.join(' / '), s.totalQuantity, s.fileCount, o.completedAt,
       ].map(csvCell).join(',') + '\r\n';
     }
     exported += rows.length;

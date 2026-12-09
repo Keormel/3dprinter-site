@@ -10,16 +10,18 @@ export const ClientListQuery = z.object({
 
 export const ClientSchema = z
   .object({
-    id: z.uuid(), name: z.string(), email: z.string(), phone: z.string().nullable(), telegramUsername: z.string().nullable(),
+    id: z.uuid(), name: z.string(), email: z.string().nullable(), phone: z.string().nullable(), telegramUsername: z.string().nullable(),
     createdAt: z.iso.datetime(), updatedAt: z.iso.datetime(),
-    orderCount: z.number().int(), totalPaid: z.string(), lastOrderAt: z.iso.datetime().nullable(),
+    orderCount: z.number().int(), lastOrderAt: z.iso.datetime().nullable(),
+    telegramUserId: z.string().nullable().openapi({ description: 'Linked Telegram account (Telegram clients)' }),
+    wallet: z.object({ address: z.string(), chainId: z.number().int(), verifiedAt: z.iso.datetime().nullable() }).nullable(),
   })
   .openapi('Client');
 
 export const UpdateClientBody = z
   .strictObject({
     name: z.string().trim().min(1).max(120).optional(),
-    email: z.email().max(254).optional(),
+    email: z.string().trim().toLowerCase().pipe(z.email().max(254)).nullable().optional(),
     phone: z.string().trim().regex(/^\+?[0-9 ()-]{6,24}$/).nullable().optional(),
     telegramUsername: z.string().trim().transform((s) => s.replace(/^@/, '')).pipe(z.string().regex(/^[A-Za-z0-9_]{5,32}$/)).nullable().optional(),
   })

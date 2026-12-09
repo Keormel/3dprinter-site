@@ -11,7 +11,6 @@ import { CSRF_HEADER } from './common/middleware/csrf.js';
 import { healthRouter } from './modules/health/health.routes.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { publicMaterialsRouter, adminMaterialsRouter } from './modules/materials/materials.routes.js';
-import { publicPricingRouter, adminPricingRouter } from './modules/pricing/pricing.routes.js';
 import { publicUploadsRouter, adminUploadsRouter } from './modules/uploads/uploads.routes.js';
 import { publicOrdersRouter, adminOrdersRouter } from './modules/orders/orders.routes.js';
 import { adminClientsRouter } from './modules/clients/clients.routes.js';
@@ -20,6 +19,8 @@ import { settingsRouter } from './modules/settings/settings.routes.js';
 import { adminsRouter, auditRouter } from './modules/admins/admins.routes.js';
 import { notificationsRouter } from './modules/notifications/notifications.routes.js';
 import { docsRouter } from './openapi/docs.routes.js';
+import { telegramRouter } from './modules/telegram-commerce/telegram.routes.js';
+import { web3Router } from './modules/web3/web3.routes.js';
 
 export function createApp(): express.Express {
   const app = express();
@@ -51,9 +52,10 @@ export function createApp(): express.Express {
   v1.use(rateLimits.global());
   v1.use('/auth', authRouter());
   v1.use('/materials', publicMaterialsRouter());
-  v1.use('/pricing', publicPricingRouter());
   v1.use('/uploads', publicUploadsRouter());
   v1.use('/orders', publicOrdersRouter());
+  v1.use('/telegram', telegramRouter());
+  v1.use('/web3', web3Router());
 
   const admin = Router();
   admin.use(requireAuth);
@@ -65,7 +67,6 @@ export function createApp(): express.Express {
   admin.use('/orders', adminOrdersRouter());
   admin.use('/clients', adminClientsRouter());
   admin.use('/materials', adminMaterialsRouter());
-  admin.use('/pricing-rules', adminPricingRouter());
   admin.use('/uploads', adminUploadsRouter());
   admin.use('/settings', settingsRouter());
   admin.use('/notifications', notificationsRouter());

@@ -19,12 +19,14 @@ import { auditAsync } from '../audit/audit.service.js';
  *   3. POST /uploads/confirm  → server checks the object exists, its size, and sniffs content.
  *   4. POST /orders           → references { uploadId, uploadToken } to attach the files.
  * The uploadToken (returned once, stored hashed) proves the caller owns the upload.
+ *
+ * Files sent to the Telegram bot are downloaded by the server, verified the same way and
+ * stored under a server-generated key; they are owned by the sender's Telegram user id.
  */
 
-export interface FileReference {
-  uploadId: string;
-  uploadToken: string;
-}
+export type FileReference =
+  | { uploadId: string; uploadToken: string }
+  | { uploadId: string; telegramUserId: bigint };
 
 const MAX_NAME_LENGTH = 200;
 
@@ -59,26 +61,64 @@ export function toPublicUpload(f: UploadedFile) {
   };
 }
 
-export async function presignUpload(input: { fileName: string; fileSize: number }, ip?: string) {
+function newStorageKey(extension: string): string {
+  const now = new Date();
+  return `uploads/${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, '0')}/${randomUUID()}.${extension}`;
+}
+
+/** Validates name and size against the order settings. Returns the sanitized name and extension. */
+export async function validateUploadMeta(fileName: string, fileSize: number, maxBytesOverride?: number) {
   const settings = await getSettings();
   if (!settings.orders.acceptingOrders) {
     throw Errors.unavailable('ORDERS_PAUSED', 'We are not accepting new orders at the moment');
   }
-
-  const originalName = sanitizeFileName(input.fileName);
+  const originalName = sanitizeFileName(fileName);
   const extension = extensionOf(originalName);
   const allowed: readonly string[] = settings.orders.allowedExtensions;
   if (!allowed.includes(extension)) {
-    throw Errors.unprocessable('UNSUPPORTED_FILE_TYPE', `Unsupported file type ".${extension}". Allowed: ${allowed.join(', ')}`);
+    throw Errors.unprocessable('UNSUPPORTED_FILE_TYPE', `Unsupported file type ".${extension || '?'}". Allowed: ${allowed.join(', ')}`);
   }
-  const maxBytes = settings.orders.maxFileSizeMb * 1024 * 1024;
-  if (input.fileSize > maxBytes) {
-    throw Errors.unprocessable('FILE_TOO_LARGE', `File exceeds the ${settings.orders.maxFileSizeMb} MB limit`);
+  const maxBytes = Math.min(settings.orders.maxFileSizeMb * 1024 * 1024, maxBytesOverride ?? Infinity);
+  if (fileSize > maxBytes) {
+    throw Errors.unprocessable('FILE_TOO_LARGE', `File exceeds the ${Math.floor(maxBytes / 1024 / 1024)} MB limit`);
   }
+  if (fileSize <= 0) throw Errors.unprocessable('INVALID_FILE', 'File is empty');
+  return { originalName, extension, maxBytes };
+}
+
+/**
+ * Stores a file the server already holds in memory (e.g. received by the Telegram bot):
+ * content is verified by signature before anything is written to storage.
+ */
+export async function storeVerifiedFile(input: { fileName: string; content: Buffer; telegramUserId: bigint; maxBytes?: number }) {
+  const { originalName, extension } = await validateUploadMeta(input.fileName, input.content.length, input.maxBytes);
+  const detected = detectFileType(extension, input.content.subarray(0, SNIFF_BYTES), input.content.length);
+  if (!detected) throw Errors.unprocessable('INVALID_FILE', `File content is not a valid .${extension} model`);
+
+  const storageKey = newStorageKey(extension);
+  await getStorage().put(storageKey, input.content);
+  const file = await prisma.uploadedFile.create({
+    data: {
+      originalName,
+      storageKey,
+      extension,
+      fileSize: input.content.length,
+      mimeType: detected.mime,
+      status: 'UPLOADED',
+      uploadedAt: new Date(),
+      // No upload token is issued: ownership is the Telegram user id.
+      uploadTokenHash: sha256(randomToken(32)),
+      telegramUserId: input.telegramUserId,
+    },
+  });
+  return toPublicUpload(file);
+}
+
+export async function presignUpload(input: { fileName: string; fileSize: number }, ip?: string) {
+  const { originalName, extension, maxBytes } = await validateUploadMeta(input.fileName, input.fileSize);
 
   const storage = getStorage();
-  const now = new Date();
-  const storageKey = `uploads/${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, '0')}/${randomUUID()}.${extension}`;
+  const storageKey = newStorageKey(extension);
   const uploadToken = randomToken(32);
 
   const file = await prisma.uploadedFile.create({
@@ -109,10 +149,11 @@ export async function presignUpload(input: { fileName: string; fileSize: number 
 
 async function loadOwnedUpload(ref: FileReference, db: Db = prisma): Promise<UploadedFile> {
   const file = await db.uploadedFile.findUnique({ where: { id: ref.uploadId } });
-  // Same error for "missing" and "wrong token" so ids cannot be probed.
-  if (!file || !safeEqual(file.uploadTokenHash, sha256(ref.uploadToken))) {
-    throw Errors.notFound('UPLOAD_NOT_FOUND', 'Upload not found');
-  }
+  const owned = file && ('uploadToken' in ref
+    ? !file.telegramUserId && safeEqual(file.uploadTokenHash, sha256(ref.uploadToken))
+    : file.telegramUserId === ref.telegramUserId);
+  // Same error for "missing" and "not yours" so ids cannot be probed.
+  if (!file || !owned) throw Errors.notFound('UPLOAD_NOT_FOUND', 'Upload not found');
   return file;
 }
 
@@ -124,7 +165,7 @@ async function reject(file: UploadedFile, reason: string): Promise<never> {
   throw Errors.unprocessable('INVALID_FILE', reason);
 }
 
-export async function confirmUpload(ref: FileReference) {
+export async function confirmUpload(ref: { uploadId: string; uploadToken: string }) {
   const file = await loadOwnedUpload(ref);
   if (file.status === 'UPLOADED') return toPublicUpload(file);
   if (file.status === 'REJECTED') throw Errors.unprocessable('INVALID_FILE', file.rejectionReason ?? 'File was rejected');

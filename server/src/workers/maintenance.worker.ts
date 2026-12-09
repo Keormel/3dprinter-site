@@ -6,6 +6,7 @@ import { bullConnection, MAINTENANCE_QUEUE } from '../modules/notifications/queu
 import { sweepPendingNotifications } from '../modules/notifications/notifications.service.js';
 import { cleanupStaleUploads } from '../modules/uploads/uploads.service.js';
 import { storageConfigured } from '../config/env.js';
+import { deleteExpiredSessions } from '../modules/telegram-commerce/session.service.js';
 
 /** Periodic jobs. Schedulers are idempotent (upsert), so every worker start is safe. */
 export async function scheduleMaintenance(queue: Queue): Promise<void> {
@@ -25,6 +26,7 @@ export async function runCleanup(): Promise<Record<string, number>> {
       ],
     },
   });
+  const telegramSessions = await deleteExpiredSessions();
   const jobRuns = await prisma.jobRun.deleteMany({ where: { startedAt: { lt: new Date(now.getTime() - 30 * 86_400_000) } } });
   return {
     uploadsDeleted: uploads.deleted,
@@ -32,6 +34,7 @@ export async function runCleanup(): Promise<Record<string, number>> {
     idempotencyKeysDeleted: idempotency.count,
     refreshTokensDeleted: tokens.count,
     jobRunsDeleted: jobRuns.count,
+    telegramSessionsDeleted: telegramSessions,
   };
 }
 

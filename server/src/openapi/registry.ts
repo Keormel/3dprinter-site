@@ -11,6 +11,12 @@ registry.registerComponent('securitySchemes', 'bearerAuth', {
   bearerFormat: 'JWT',
   description: 'Access token from POST /api/v1/auth/login or /auth/refresh. Keep it in memory only.',
 });
+registry.registerComponent('securitySchemes', 'miniAppAuth', {
+  type: 'http',
+  scheme: 'bearer',
+  bearerFormat: 'JWT',
+  description: 'Telegram Mini App session token from POST /api/v1/telegram/auth/verify (verified initData). Not valid for admin endpoints.',
+});
 registry.registerComponent('securitySchemes', 'refreshCookie', {
   type: 'apiKey',
   in: 'cookie',
@@ -57,7 +63,7 @@ interface DocRoute {
   summary: string;
   description?: string;
   /** 'public' (no auth), 'cookie' (refresh cookie), or permissions required with a Bearer token. */
-  auth: 'public' | 'cookie' | 'bearer' | Permission[];
+  auth: 'public' | 'cookie' | 'bearer' | 'miniapp' | Permission[];
   body?: ZodType;
   query?: z.ZodObject;
   params?: z.ZodObject;
@@ -75,7 +81,7 @@ export function doc(route: DocRoute): void {
   const errors = new Set([...(route.errors ?? []), ...(route.body || route.query ? [400] : []), 429]);
   if (route.auth !== 'public') {
     errors.add(401);
-    if (route.auth !== 'cookie') errors.add(403);
+    if (route.auth !== 'cookie' && route.auth !== 'miniapp') errors.add(403);
   }
   if (route.auth === 'cookie') errors.add(403);
 
@@ -108,7 +114,8 @@ export function doc(route: DocRoute): void {
     summary: route.summary,
     description: (route.description ?? '') + permissionNote,
     security:
-      route.auth === 'public' ? [] : route.auth === 'cookie' ? [{ refreshCookie: [] }] : [{ bearerAuth: [] }],
+      route.auth === 'public' ? [] : route.auth === 'cookie' ? [{ refreshCookie: [] }]
+        : route.auth === 'miniapp' ? [{ miniAppAuth: [] }] : [{ bearerAuth: [] }],
     request: {
       ...(route.body ? { body: { required: true, content: { 'application/json': { schema: route.body } } } } : {}),
       ...(route.query ? { query: route.query } : {}),
@@ -132,7 +139,10 @@ export function generateOpenApiDocument(serverUrl: string): ReturnType<OpenApiGe
         '**Envelope:** successful responses are `{ "success": true, "data": …, "meta"? }`; errors are',
         '`{ "success": false, "error": { "code", "message", "details"?, "requestId" } }`.',
         '',
-        '**Money** values are decimal strings with two fractional digits (e.g. `"45.00"`).',
+        '**Prices** are not handled by the platform: orders carry no amounts.',
+        '',
+        '**Telegram Mini App:** `POST /telegram/auth/verify` with the signed `initData` returns a client session token for the',
+        '`/telegram/*` and `/web3/*` endpoints. Wallets are linked with SIWE (EIP-4361); no keys are ever requested.',
         '',
         '**Auth:** `POST /auth/login` returns a short-lived access token (send as `Authorization: Bearer …`) and sets an',
         'HttpOnly refresh cookie. Call `POST /auth/refresh` with `credentials: "include"` and the `X-Requested-With` header to rotate it.',

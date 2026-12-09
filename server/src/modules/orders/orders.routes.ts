@@ -20,8 +20,8 @@ import type { OrderStatus } from '../../generated/prisma/enums.js';
 doc({
   method: 'post', path: '/api/v1/orders', tag: 'Orders', auth: 'public', headers: IdempotencyHeaders,
   summary: 'Create an order',
-  description: 'Creates the client (or matches by e-mail), the order and its items, attaches confirmed uploads, calculates '
-    + 'a preliminary estimate and queues a Telegram notification — all in one transaction.\n\n'
+  description: 'Creates the client (or matches by e-mail), the order and its items, attaches confirmed uploads and queues a Telegram '
+    + 'notification — all in one transaction. Prices are agreed with the client outside the platform.\n\n'
     + '**Idempotency:** the `Idempotency-Key` header is required. Repeating a request with the same key and body returns the '
     + 'original response (with `Idempotent-Replayed: true`); the same key with a different body returns 422.',
   body: CreateOrderBody, response: CreateOrderResponse, status: 201, errors: [404, 409, 422, 503],
@@ -44,13 +44,13 @@ doc({
 doc({ method: 'get', path: '/api/v1/admin/orders/{id}', tag, auth: ['orders:read'], summary: 'Get order details', params: IdParams, response: OrderDetail, errors: [404] });
 doc({
   method: 'patch', path: '/api/v1/admin/orders/{id}', tag, auth: ['orders:update'], summary: 'Update order',
-  description: 'Admin comment, final price (order and per item) and payment status. Prices are locked from PAID onwards. Status changes use /status.',
+  description: 'Internal admin comment. Status changes use /status.',
   params: IdParams, body: UpdateOrderBody, response: OrderDetail, errors: [404, 422],
 });
 doc({
   method: 'patch', path: '/api/v1/admin/orders/{id}/status', tag, auth: ['orders:status'], summary: 'Change order status',
   description: 'Validated against the lifecycle state machine and the caller\'s role (MANAGER: REVIEWING, IN_PRODUCTION, COMPLETED, SHIPPED). '
-    + 'QUOTED / AWAITING_PAYMENT / PAID require a final price. Recorded in the status history.',
+    + 'Recorded in the status history; Telegram clients are notified of the new status.',
   params: IdParams, body: ChangeStatusBody,
   response: z.object({ id: z.uuid(), orderNumber: z.number().int(), oldStatus: z.string(), newStatus: z.string(), updatedAt: z.iso.datetime() }),
   errors: [404, 409, 422],
@@ -76,7 +76,7 @@ export function publicOrdersRouter(): Router {
   router.post('/', rateLimits.createOrder(), async (req, res) => {
     const headers = parse(IdempotencyHeaders, { 'idempotency-key': req.get('idempotency-key') });
     const body = parse(CreateOrderBody, req.body);
-    const result = await orders.createOrder(body, headers['idempotency-key'], req.ip);
+    const result = await orders.createOrder(body, headers['idempotency-key']);
     res.set('Cache-Control', 'no-store');
     if (result.replayed) res.set('Idempotent-Replayed', 'true');
     ok(res, result.body, undefined, result.statusCode);

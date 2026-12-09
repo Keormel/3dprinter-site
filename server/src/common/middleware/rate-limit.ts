@@ -37,6 +37,7 @@ export const rateLimits = {
   refresh: () => limiter('refresh', 15 * 60_000, 120),
   createOrder: () => limiter('order-create', 60 * 60_000, 20),
   presign: () => limiter('presign', 60 * 60_000, 60),
-  estimate: () => limiter('estimate', 60_000, 60),
   tracking: () => limiter('tracking', 60_000, 60),
+  telegramAuth: () => limiter('telegram-auth', 60_000, 30),
+  web3Auth: () => limiter('web3-auth', 10 * 60_000, 30),
 };

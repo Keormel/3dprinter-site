@@ -35,7 +35,7 @@ describe('admin order list', () => {
     expect(byClient.body.data).toHaveLength(1);
     expect(byClient.body.data[0].client.email).toBe('maria@example.com');
 
-    const byStatus = await request(app).get('/api/v1/admin/orders?status=REVIEWING,PAID').set(as(t.manager));
+    const byStatus = await request(app).get('/api/v1/admin/orders?status=REVIEWING,IN_PRODUCTION').set(as(t.manager));
     expect(byStatus.body.data.map((o: { id: string }) => o.id)).toEqual([b.order.id]);
 
     const byMaterial = await request(app).get('/api/v1/admin/orders?materialId=petg').set(as(t.manager));
@@ -52,53 +52,48 @@ describe('admin order list', () => {
     expect(range.body.meta.pagination.total).toBe(3);
 
     expect((await request(app).get('/api/v1/admin/orders?status=BOGUS').set(as(t.manager))).status).toBe(400);
+    expect((await request(app).get('/api/v1/admin/orders?status=PAID').set(as(t.manager))).status).toBe(400); // removed status
+    const websiteOnly = await request(app).get('/api/v1/admin/orders?source=WEBSITE').set(as(t.manager));
+    expect(websiteOnly.body.meta.pagination.total).toBe(3);
+    const telegramOnly = await request(app).get('/api/v1/admin/orders?source=TELEGRAM_WEB3').set(as(t.manager));
+    expect(telegramOnly.body.data).toHaveLength(0);
+    expect(all.body.data[0].source).toBe('WEBSITE');
     expect((await request(app).get('/api/v1/admin/orders?sortBy=passwordHash').set(as(t.manager))).status).toBe(400);
     expect(a.order).toBeDefined();
   });
 });
 
 describe('order lifecycle through the admin API', () => {
-  it('runs NEW → … → SHIPPED with history, price rules and side effects', async () => {
+  it('runs NEW → REVIEWING → IN_PRODUCTION → COMPLETED → SHIPPED with history and side effects', async () => {
     const { order, res: created } = await createOrder();
     const id = order.id;
     const status = (s: string, token = t.admin) => request(app).patch(`/api/v1/admin/orders/${id}/status`).set(as(token)).send({ status: s });
 
-    expect((await status('PAID')).body.error.code).toBe('INVALID_STATUS_TRANSITION');
+    expect((await status('COMPLETED')).body.error.code).toBe('INVALID_STATUS_TRANSITION');
+    expect((await status('QUOTED')).status).toBe(400); // price-related statuses no longer exist
     expect((await status('REVIEWING')).status).toBe(200);
 
-    const noPrice = await status('QUOTED');
-    expect(noPrice.status).toBe(422);
-    expect(noPrice.body.error.code).toBe('FINAL_PRICE_REQUIRED');
-
-    const priced = await request(app).patch(`/api/v1/admin/orders/${id}`).set(as(t.admin)).send({ finalPrice: '45', adminComment: 'Check walls' });
-    expect(priced.status).toBe(200);
-    expect(priced.body.data.finalPrice).toBe('45.00');
-
-    for (const s of ['QUOTED', 'AWAITING_PAYMENT', 'PAID']) expect((await status(s)).status).toBe(200);
-    let row = await prisma.order.findUniqueOrThrow({ where: { id } });
-    expect(row.paymentStatus).toBe('PAID');
-    expect(row.priceConfirmedAt).not.toBeNull();
-
-    const locked = await request(app).patch(`/api/v1/admin/orders/${id}`).set(as(t.admin)).send({ finalPrice: '1.00' });
-    expect(locked.body.error.code).toBe('PRICE_LOCKED');
+    const commented = await request(app).patch(`/api/v1/admin/orders/${id}`).set(as(t.admin)).send({ adminComment: 'Check walls' });
+    expect(commented.status).toBe(200);
+    expect(commented.body.data.adminComment).toBe('Check walls');
+    expect((await request(app).patch(`/api/v1/admin/orders/${id}`).set(as(t.admin)).send({ finalPrice: '45' })).status).toBe(400);
 
     for (const s of ['IN_PRODUCTION', 'COMPLETED']) expect((await status(s, t.manager)).status).toBe(200);
-    row = await prisma.order.findUniqueOrThrow({ where: { id } });
+    const row = await prisma.order.findUniqueOrThrow({ where: { id } });
     expect(row.completedAt).not.toBeNull();
     expect((await status('SHIPPED', t.manager)).status).toBe(200);
     expect((await status('CANCELLED')).body.error.code).toBe('INVALID_STATUS_TRANSITION');
 
     const history = await request(app).get(`/api/v1/admin/orders/${id}/history`).set(as(t.manager));
     expect(history.body.data.map((h: { newStatus: string }) => h.newStatus)).toEqual([
-      'NEW', 'REVIEWING', 'QUOTED', 'AWAITING_PAYMENT', 'PAID', 'IN_PRODUCTION', 'COMPLETED', 'SHIPPED',
+      'NEW', 'REVIEWING', 'IN_PRODUCTION', 'COMPLETED', 'SHIPPED',
     ]);
     expect(history.body.data[1]).toMatchObject({ oldStatus: 'NEW', actorType: 'ADMIN', actorLabel: 'admin@test.local', changedBy: { name: 'Admin' } });
-    expect(await prisma.auditLog.count({ where: { action: 'order.status_change', entityId: id } })).toBe(7);
+    expect(await prisma.auditLog.count({ where: { action: 'order.status_change', entityId: id } })).toBe(4);
 
-    // Public tracking now shows the confirmed price and the full public history, but no comment.
+    // Public tracking shows the full public history, but no internal comment.
     const track = await request(app).get(`/api/v1/orders/track/${created.body.data.trackingToken}`);
-    expect(track.body.data.finalPrice).toBe('45.00');
-    expect(track.body.data.history).toHaveLength(8);
+    expect(track.body.data.history).toHaveLength(5);
     expect(JSON.stringify(track.body.data)).not.toContain('Check walls');
   });
 
@@ -125,9 +120,10 @@ describe('order lifecycle through the admin API', () => {
     expect(detail.body.data.allowedTransitions).toEqual(['REVIEWING']); // manager-filtered
     expect(detail.body.data.client.email).toBe('alex@example.com');
     expect(detail.body.data.files[0].status).toBe('UPLOADED');
-    expect(detail.body.data.items[0].pricingBreakdown.configuration).toBeDefined();
+    expect(detail.body.data).toMatchObject({ source: 'WEBSITE', telegramUserId: null, wallet: null });
+    expect(JSON.stringify(detail.body.data)).not.toMatch(/price|currency|payment/i);
     expect((await request(app).get(`/api/v1/admin/orders/${order.id}`).set(as(t.admin))).body.data.allowedTransitions)
-      .toEqual(['REVIEWING', 'QUOTED', 'CANCELLED']);
+      .toEqual(['REVIEWING', 'CANCELLED']);
 
     expect((await request(app).delete(`/api/v1/admin/orders/${order.id}`).set(as(t.admin))).status).toBe(204);
     expect((await request(app).get(`/api/v1/admin/orders/${order.id}`).set(as(t.admin))).status).toBe(404);
@@ -170,25 +166,26 @@ describe('CSV export', () => {
 });
 
 describe('dashboard', () => {
-  it('returns totals, status breakdown, revenue series, popular materials and recent orders', async () => {
+  it('returns totals, status/source breakdown, order series, popular materials and recent orders', async () => {
     const a = await createOrder();
     await createOrder({ items: [{ materialId: 'petg', color: 'white', quantity: 5 }] });
     const c = await createOrder();
-    await prisma.order.update({ where: { id: a.order.id }, data: { status: 'PAID', paymentStatus: 'PAID', finalPrice: '100.00' } });
-    await prisma.order.update({ where: { id: c.order.id }, data: { status: 'AWAITING_PAYMENT', finalPrice: '30.50' } });
+    await prisma.order.update({ where: { id: a.order.id }, data: { status: 'IN_PRODUCTION' } });
+    await prisma.order.update({ where: { id: c.order.id }, data: { status: 'REVIEWING' } });
 
     const res = await request(app).get('/api/v1/admin/dashboard?period=7d').set(as(t.manager));
     expect(res.status).toBe(200);
     const d = res.body.data;
-    expect(d.totals).toMatchObject({
-      totalOrders: 3, newOrders: 1, ordersInProduction: 0, totalRevenue: '100.00', paidOrders: 1,
-      pendingPayments: { count: 1, amount: '30.50' },
+    expect(d.totals).toEqual({
+      totalOrders: 3, newOrders: 1, ordersInReview: 1, ordersInProduction: 1, completedOrders: 0, cancelledOrders: 0,
     });
     expect(d.ordersByStatus.find((s: { status: string }) => s.status === 'NEW').count).toBe(1);
+    expect(d.ordersBySource).toEqual([{ source: 'WEBSITE', count: 3 }, { source: 'TELEGRAM_WEB3', count: 0 }]);
     expect(d.range.granularity).toBe('day');
-    expect(d.revenueByPeriod.length).toBeGreaterThanOrEqual(7);
-    const today = d.revenueByPeriod.find((p: { orders: number }) => p.orders > 0);
-    expect(today).toMatchObject({ orders: 3, revenue: '100.00' });
+    expect(d.ordersByPeriod.length).toBeGreaterThanOrEqual(7);
+    const today = d.ordersByPeriod.find((p: { orders: number }) => p.orders > 0);
+    expect(today).toEqual({ period: expect.any(String), orders: 3 });
+    expect(JSON.stringify(d)).not.toMatch(/revenue|price|currency|payment/i);
     expect(d.popularMaterials[0]).toMatchObject({ name: 'PLA', quantity: 6, orders: 2 });
     expect(d.recentOrders).toHaveLength(3);
 
@@ -202,7 +199,8 @@ describe('clients', () => {
     const { order } = await createOrder();
     const list = await request(app).get('/api/v1/admin/clients?search=alex').set(as(t.manager));
     expect(list.body.data).toHaveLength(1);
-    expect(list.body.data[0]).toMatchObject({ email: 'alex@example.com', orderCount: 1, totalPaid: '0.00' });
+    expect(list.body.data[0]).toMatchObject({ email: 'alex@example.com', orderCount: 1, telegramUserId: null, wallet: null });
+    expect(list.body.data[0].totalPaid).toBeUndefined();
     const id = list.body.data[0].id;
 
     expect((await request(app).get(`/api/v1/admin/clients/${id}`).set(as(t.manager))).body.data.orderCount).toBe(1);
@@ -227,44 +225,28 @@ describe('materials', () => {
   it('archives materials referenced by orders instead of deleting; keeps snapshots', async () => {
     const { order } = await createOrder();
     const pla = await prisma.material.findUniqueOrThrow({ where: { slug: 'pla' } });
-    await request(app).patch(`/api/v1/admin/materials/${pla.id}`).set(as(t.admin)).send({ pricePerGram: '0.9', name: 'PLA+' });
+    await request(app).patch(`/api/v1/admin/materials/${pla.id}`).set(as(t.admin)).send({ name: 'PLA+' });
+    expect((await request(app).patch(`/api/v1/admin/materials/${pla.id}`).set(as(t.admin)).send({ pricePerGram: '0.9' })).status).toBe(400);
     const del = await request(app).delete(`/api/v1/admin/materials/${pla.id}`).set(as(t.admin));
     expect(del.body.data).toEqual({ deleted: false, archived: true });
     const item = await prisma.orderItem.findFirstOrThrow({ where: { orderId: order.id } });
     expect(item.materialNameSnapshot).toBe('PLA');
-    expect(item.pricePerGramSnapshot.toString()).toBe('0.05');
-    expect((await prisma.order.findUniqueOrThrow({ where: { id: order.id } })).estimatedPrice.toString()).toBe(order.estimatedPrice.toString());
     expect((await request(app).get('/api/v1/materials')).body.data.map((m: { slug: string }) => m.slug)).toEqual(['petg']);
 
-    const created = await request(app).post('/api/v1/admin/materials').set(as(t.admin)).send({ slug: 'tpu', name: 'TPU', pricePerGram: '0.08', colors: [{ code: 'black', name: 'Black', hex: '#000000' }] });
+    const created = await request(app).post('/api/v1/admin/materials').set(as(t.admin)).send({ slug: 'tpu', name: 'TPU', colors: [{ code: 'black', name: 'Black', hex: '#000000' }] });
     expect(created.status).toBe(201);
-    expect((await request(app).post('/api/v1/admin/materials').set(as(t.admin)).send({ slug: 'tpu', name: 'Dup', pricePerGram: '1' })).status).toBe(409);
+    expect((await request(app).post('/api/v1/admin/materials').set(as(t.admin)).send({ slug: 'tpu', name: 'Dup' })).status).toBe(409);
     const gone = await request(app).delete(`/api/v1/admin/materials/${created.body.data.id}`).set(as(t.admin));
     expect(gone.body.data).toEqual({ deleted: true, archived: false });
   });
 });
 
-describe('pricing', () => {
-  it('estimates on the server and new pricing rules do not change existing orders', async () => {
-    const est = await request(app).post('/api/v1/pricing/estimate').send({ items: [{ materialId: 'pla', color: 'black', quantity: 2, estimatedWeightGrams: 40 }] });
-    expect(est.status).toBe(200);
-    expect(est.body.data).toMatchObject({ currency: 'EUR', isPreliminary: true });
-    expect(est.body.data.postProcessingOptions.map((o: { code: string }) => o.code)).toContain('sanding');
-
-    const { order } = await createOrder();
-    const before = order.estimatedPrice.toString();
-    const rule = await request(app).post('/api/v1/admin/pricing-rules').set(as(t.admin))
-      .send({ name: 'Expensive', configuration: { machineHourlyRate: '50.00' }, activate: true });
-    expect(rule.status).toBe(201);
-    const rules = await request(app).get('/api/v1/admin/pricing-rules').set(as(t.admin));
-    expect(rules.body.data.filter((r: { isActive: boolean }) => r.isActive)).toHaveLength(1);
-
-    const est2 = await request(app).post('/api/v1/pricing/estimate').send({ items: [{ materialId: 'pla', color: 'black', quantity: 2, estimatedWeightGrams: 40 }] });
-    expect(Number(est2.body.data.total)).toBeGreaterThan(Number(est.body.data.total));
-    expect((await prisma.order.findUniqueOrThrow({ where: { id: order.id } })).estimatedPrice.toString()).toBe(before);
-
-    const bad = await request(app).post('/api/v1/admin/pricing-rules').set(as(t.admin)).send({ name: 'Bad', configuration: { gramsPerHour: -1 } });
-    expect(bad.status).toBe(400);
+describe('no pricing endpoints', () => {
+  it('pricing routes are gone', async () => {
+    expect((await request(app).post('/api/v1/pricing/estimate').send({ items: [] })).status).toBe(404);
+    expect((await request(app).get('/api/v1/admin/pricing-rules').set(as(t.super))).status).toBe(404);
+    const materials = await request(app).get('/api/v1/materials');
+    expect(JSON.stringify(materials.body)).not.toMatch(/price|surcharge/i);
   });
 });
 

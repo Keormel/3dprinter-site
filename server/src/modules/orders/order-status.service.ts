@@ -5,8 +5,10 @@ import { canSetStatus } from '../../common/auth/permissions.js';
 import type { OrderStatus } from '../../generated/prisma/enums.js';
 import { audit } from '../audit/audit.service.js';
 import { publishOrderEvent } from '../../websocket/events.js';
-import { createStatusChangedNotification, dispatchNotifications } from '../notifications/notifications.service.js';
-import { canTransition, REQUIRES_FINAL_PRICE, STATUS_TRANSITIONS } from './order-status.js';
+import {
+  createClientStatusNotification, createStatusChangedNotification, dispatchNotifications,
+} from '../notifications/notifications.service.js';
+import { canTransition, STATUS_TRANSITIONS } from './order-status.js';
 
 export interface StatusChangeResult {
   id: string;
@@ -31,7 +33,7 @@ export async function changeOrderStatus(
     throw Errors.forbidden(`Your role cannot set status ${newStatus}`);
   }
 
-  const { result, notificationId } = await prisma.$transaction(async (tx) => {
+  const { result, notificationIds } = await prisma.$transaction(async (tx) => {
     const order = await tx.order.findFirst({ where: { id: orderId, deletedAt: null } });
     if (!order) throw Errors.notFound('ORDER_NOT_FOUND', 'Order not found');
 
@@ -45,9 +47,6 @@ export async function changeOrderStatus(
         { from: order.status, to: newStatus, allowed: STATUS_TRANSITIONS[order.status] },
       );
     }
-    if (REQUIRES_FINAL_PRICE.has(newStatus) && !order.finalPrice) {
-      throw Errors.unprocessable('FINAL_PRICE_REQUIRED', `Set the final price before moving the order to ${newStatus}`);
-    }
 
     const now = new Date();
     // Optimistic concurrency: only succeeds if nobody changed the status meanwhile.
@@ -55,9 +54,6 @@ export async function changeOrderStatus(
       where: { id: orderId, status: order.status, deletedAt: null },
       data: {
         status: newStatus,
-        ...(newStatus === 'PAID' ? { paymentStatus: 'PAID' } : {}),
-        ...(newStatus === 'AWAITING_PAYMENT' && order.paymentStatus === 'UNPAID' ? { paymentStatus: 'PENDING' } : {}),
-        ...(newStatus === 'QUOTED' && !order.priceConfirmedAt ? { priceConfirmedAt: now } : {}),
         ...(newStatus === 'COMPLETED' ? { completedAt: now } : {}),
       },
     });
@@ -81,14 +77,20 @@ export async function changeOrderStatus(
       { action: 'order.status_change', entityType: 'order', entityId: orderId, metadata: { from: order.status, to: newStatus } },
       tx,
     );
-    const notificationId = await createStatusChangedNotification(tx, {
-      orderId, historyId: history.id, from: order.status, to: newStatus, actorLabel: actor.label,
-    });
+    const notificationIds = [
+      await createStatusChangedNotification(tx, {
+        orderId, historyId: history.id, from: order.status, to: newStatus, actorLabel: actor.label,
+      }),
+      // Telegram clients get their own update (public status only — never internal comments).
+      order.telegramUserId
+        ? await createClientStatusNotification(tx, { orderId, historyId: history.id, chatId: order.telegramUserId, to: newStatus })
+        : null,
+    ];
     const fresh = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { updatedAt: true } });
 
     return {
       result: { id: orderId, orderNumber: order.orderNumber, oldStatus: order.status, newStatus, updatedAt: fresh.updatedAt },
-      notificationId,
+      notificationIds,
     };
   });
 
@@ -100,6 +102,6 @@ export async function changeOrderStatus(
     changedBy: actor.label,
     updatedAt: result.updatedAt,
   });
-  await dispatchNotifications([notificationId]);
+  await dispatchNotifications(notificationIds);
   return result;
 }

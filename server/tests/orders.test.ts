@@ -20,11 +20,11 @@ describe('POST /api/v1/orders', () => {
     const data = res.body.data;
     expect(data.orderNumber).toBe(1001);
     expect(data.status).toBe('NEW');
-    expect(data.estimatedPrice).toMatch(/^\d+\.\d{2}$/);
-    expect(data.currency).toBe('EUR');
+    expect(data.source).toBe('WEBSITE');
     expect(data.trackingToken.length).toBeGreaterThanOrEqual(30);
     expect(data.trackingUrl).toBe(`http://localhost:5173/track/${data.trackingToken}`);
-    expect(data.estimate.isPreliminary).toBe(true);
+    // No prices anywhere in the response.
+    expect(JSON.stringify(data)).not.toMatch(/price|currency|estimate/i);
     expect(data.files).toHaveLength(1);
 
     const order = await prisma.order.findUniqueOrThrow({
@@ -34,8 +34,7 @@ describe('POST /api/v1/orders', () => {
     expect(order.client).toMatchObject({ email: 'alex@example.com', name: 'Alex', phone: '+37360000000' });
     expect(order.items[0]).toMatchObject({ materialNameSnapshot: 'PLA', color: 'black', quantity: 3, printQuality: 'HIGH', infillPercentage: 20 });
     expect(order.items[0]!.layerHeight.toString()).toBe('0.16');
-    expect(order.items[0]!.pricePerGramSnapshot.toString()).toBe('0.05');
-    expect(order.estimatedPrice.toFixed(2)).toBe(data.estimatedPrice);
+    expect(order).toMatchObject({ source: 'WEBSITE', telegramUserId: null });
     expect(order.files[0]!.orderId).toBe(order.id);
     expect(order.statusHistory).toHaveLength(1);
     expect(order.statusHistory[0]).toMatchObject({ oldStatus: null, newStatus: 'NEW', actorType: 'CLIENT' });
@@ -47,7 +46,7 @@ describe('POST /api/v1/orders', () => {
     expect(job?.data).toEqual({ notificationId: order.notifications[0]!.id });
   });
 
-  it('ignores any price sent by the client — prices are computed on the server', async () => {
+  it('rejects price fields sent by the client — the platform has no prices', async () => {
     const file = await uploadFile();
     const res = await request(app).post('/api/v1/orders').set('Idempotency-Key', randomUUID())
       .send({ ...orderBody([{ uploadId: file.uploadId, uploadToken: file.uploadToken }]), estimatedPrice: '0.01' });
@@ -181,13 +180,13 @@ describe('POST /api/v1/orders', () => {
 describe('GET /api/v1/orders/track/:token', () => {
   it('shows public order info without internal data', async () => {
     const { res, order } = await createOrder();
-    await prisma.order.update({ where: { id: order.id }, data: { adminComment: 'SECRET internal note', finalPrice: '99.00' } });
+    await prisma.order.update({ where: { id: order.id }, data: { adminComment: 'SECRET internal note' } });
     const track = await request(app).get(`/api/v1/orders/track/${res.body.data.trackingToken}`);
     expect(track.status).toBe(200);
     const d = track.body.data;
-    expect(d).toMatchObject({ orderNumber: 1001, status: 'NEW', currency: 'EUR' });
+    expect(d).toMatchObject({ orderNumber: 1001, status: 'NEW' });
     expect(d.statusLabel.ru).toBe('Заявка получена');
-    expect(d.finalPrice).toBeNull(); // not confirmed yet
+    expect(JSON.stringify(d)).not.toMatch(/price|currency/i);
     expect(d.items[0]).toMatchObject({ material: 'PLA', color: 'black', quantity: 3 });
     expect(d.history).toHaveLength(1);
     const json = JSON.stringify(d);
@@ -197,13 +196,6 @@ describe('GET /api/v1/orders/track/:token', () => {
     expect(json).not.toContain('+37360000000');
     expect(d.id).toBeUndefined();
     expect(track.headers['cache-control']).toBe('no-store');
-  });
-
-  it('shows the confirmed price once quoted', async () => {
-    const { res, order } = await createOrder();
-    await prisma.order.update({ where: { id: order.id }, data: { finalPrice: '99.00', priceConfirmedAt: new Date(), status: 'QUOTED' } });
-    const track = await request(app).get(`/api/v1/orders/track/${res.body.data.trackingToken}`);
-    expect(track.body.data.finalPrice).toBe('99.00');
   });
 
   it('returns 404 for unknown tokens and validates format', async () => {

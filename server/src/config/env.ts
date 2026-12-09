@@ -52,6 +52,22 @@ const schema = z
 
     TELEGRAM_BOT_TOKEN: z.string().optional().transform((v) => v || undefined),
     TELEGRAM_ADMIN_IDS: csv.pipe(z.array(z.string().regex(/^\d+$/, 'TELEGRAM_ADMIN_IDS must be numeric IDs'))),
+    /** Public HTTPS URL of the Telegram Mini App (wallet linking, orders). Empty = Mini App buttons hidden. */
+    MINIAPP_URL: z.url().optional().or(z.literal('').transform(() => undefined)),
+    /** Maximum age of Telegram Mini App initData accepted by POST /telegram/auth/verify. */
+    TELEGRAM_INIT_DATA_MAX_AGE_SECONDS: z.coerce.number().int().min(60).max(86_400).default(3600),
+    MINIAPP_SESSION_TTL: duration.default('1h'),
+    /** How long an unfinished order draft in the bot is kept. */
+    TELEGRAM_SESSION_TTL: duration.default('6h'),
+
+    /** EVM chains allowed for wallet linking (SIWE). 8453 = Base, 84532 = Base Sepolia. */
+    WEB3_CHAIN_IDS: csv.pipe(z.array(z.enum(['8453', '84532'], { message: 'WEB3_CHAIN_IDS supports 8453 (Base) and 84532 (Base Sepolia)' })))
+      .transform((ids) => (ids.length ? ids : ['8453']).map(Number)),
+    /** SIWE domain (EIP-4361). Defaults to the host of MINIAPP_URL. */
+    WEB3_SIWE_DOMAIN: z.string().optional().transform((v) => v || undefined),
+    /** Optional RPC endpoints, needed only to verify smart-contract wallet signatures (ERC-1271/6492). */
+    WEB3_RPC_URL_BASE: z.url().optional().or(z.literal('').transform(() => undefined)),
+    WEB3_RPC_URL_BASE_SEPOLIA: z.url().optional().or(z.literal('').transform(() => undefined)),
 
     S3_ENDPOINT: z.string().optional().transform((v) => v || undefined),
     S3_REGION: z.string().default('auto'),
@@ -81,6 +97,9 @@ const schema = z
         ctx.addIssue({ code: 'custom', path: ['JWT_REFRESH_SECRET'], message: 'must differ from JWT_ACCESS_SECRET' });
       }
     }
+    if (env.NODE_ENV === 'production' && env.MINIAPP_URL && !env.MINIAPP_URL.startsWith('https://')) {
+      ctx.addIssue({ code: 'custom', path: ['MINIAPP_URL'], message: 'must be an https:// URL (Telegram requirement)' });
+    }
     if (env.COOKIE_SAMESITE === 'none' && !env.COOKIE_SECURE) {
       ctx.addIssue({ code: 'custom', path: ['COOKIE_SAMESITE'], message: 'SameSite=None requires COOKIE_SECURE=true' });
     }
@@ -106,12 +125,20 @@ export const isTest = env.NODE_ENV === 'test';
 
 /** All origins allowed by CORS / Socket.IO / CSRF origin checks. */
 export const allowedOrigins: string[] = Array.from(
-  new Set([...env.CORS_ORIGINS, ...(isProduction ? [] : [env.FRONTEND_URL])]),
+  new Set([
+    ...env.CORS_ORIGINS,
+    ...(isProduction ? [] : [env.FRONTEND_URL]),
+    // The Mini App calls the API from its own origin.
+    ...(env.MINIAPP_URL ? [new URL(env.MINIAPP_URL).origin] : []),
+  ]),
 );
 
 export const storageConfigured = Boolean(env.S3_BUCKET && env.S3_ACCESS_KEY && env.S3_SECRET_KEY);
 export const telegramConfigured = Boolean(env.TELEGRAM_BOT_TOKEN);
 export const telegramAdminIds: bigint[] = env.TELEGRAM_ADMIN_IDS.map((id) => BigInt(id));
+export const miniAppUrl: string | undefined = env.MINIAPP_URL?.replace(/\/$/, '');
+/** EIP-4361 domain the wallet signature must be bound to. */
+export const siweDomain: string | undefined = env.WEB3_SIWE_DOMAIN ?? (env.MINIAPP_URL ? new URL(env.MINIAPP_URL).host : undefined);
 
 export function durationToMs(value: string): number {
   const match = /^(\d+)([smhd])$/.exec(value);
