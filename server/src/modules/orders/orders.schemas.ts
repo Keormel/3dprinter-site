@@ -17,7 +17,7 @@ const cleanText = (max: number) =>
 export const ClientInput = z
   .strictObject({
     name: cleanText(120).pipe(z.string().min(1, 'Name is required')).openapi({ example: 'Alex' }),
-    email: z.email().max(254).openapi({ example: 'alex@example.com' }),
+    email: z.string().trim().toLowerCase().pipe(z.email().max(254)).openapi({ example: 'alex@example.com' }),
     phone: z
       .string()
       .trim()

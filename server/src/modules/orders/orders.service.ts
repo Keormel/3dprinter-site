@@ -26,17 +26,13 @@ export function trackingUrl(token: string): string {
  */
 async function findOrCreateClient(tx: Db, input: z.output<typeof CreateOrderBody>['client']) {
   const email = input.email.trim().toLowerCase();
-  const existing = await tx.client.findUnique({ where: { email } });
-  if (!existing) {
-    try {
-      return await tx.client.create({
-        data: { email, name: input.name, phone: input.phone ?? null, telegramUsername: input.telegramUsername ?? null },
-      });
-    } catch (err) {
-      if (!isUniqueViolation(err)) throw err;
-      return tx.client.findUniqueOrThrow({ where: { email } });
-    }
-  }
+  // Atomic insert: concurrent first orders from the same e-mail cannot collide, and no
+  // unique-violation error is raised (which would abort the surrounding transaction).
+  await tx.$executeRaw`
+    INSERT INTO clients (id, name, email, phone, "telegramUsername", "createdAt", "updatedAt")
+    VALUES (gen_random_uuid(), ${input.name}, ${email}, ${input.phone ?? null}, ${input.telegramUsername ?? null}, now(), now())
+    ON CONFLICT (email) DO NOTHING`;
+  const existing = await tx.client.findUniqueOrThrow({ where: { email } });
   const fill: Prisma.ClientUpdateInput = {};
   if (!existing.phone && input.phone) fill.phone = input.phone;
   if (!existing.telegramUsername && input.telegramUsername) fill.telegramUsername = input.telegramUsername;
@@ -50,7 +46,7 @@ interface StoredResponse {
 
 async function replayIdempotent(key: string, requestHash: string): Promise<StoredResponse | null> {
   const existing = await prisma.idempotencyKey.findUnique({ where: { key } });
-  if (!existing || existing.expiresAt.getTime() < Date.now()) return null;
+  if (!existing || existing.statusCode === 0 || existing.expiresAt.getTime() < Date.now()) return null;
   if (existing.requestHash !== requestHash) {
     throw Errors.unprocessable(
       'IDEMPOTENCY_KEY_REUSED',
@@ -99,6 +95,13 @@ export async function createOrder(
   try {
     created = await prisma.$transaction(
       async (tx) => {
+        // Claim the idempotency key first. A concurrent request with the same key blocks
+        // here until this transaction finishes, then fails with a unique violation and
+        // replays the stored response instead of creating a second order.
+        await tx.idempotencyKey.create({
+          data: { key, requestHash, statusCode: 0, responseBody: {}, expiresAt: new Date(Date.now() + IDEMPOTENCY_TTL_MS) },
+        });
+
         const client = await findOrCreateClient(tx, body.client);
 
         const order = await tx.order.create({
@@ -164,15 +167,9 @@ export async function createOrder(
           files: files.map((f) => ({ id: f.id, originalName: f.originalName, fileSize: f.fileSize, extension: f.extension })),
         };
 
-        await tx.idempotencyKey.create({
-          data: {
-            key,
-            requestHash,
-            orderId: order.id,
-            statusCode: 201,
-            responseBody: responseBody as unknown as Prisma.InputJsonValue,
-            expiresAt: new Date(Date.now() + IDEMPOTENCY_TTL_MS),
-          },
+        await tx.idempotencyKey.update({
+          where: { key },
+          data: { orderId: order.id, statusCode: 201, responseBody: responseBody as unknown as Prisma.InputJsonValue },
         });
 
         return { order, response: { statusCode: 201, body: responseBody }, notificationId };
@@ -181,7 +178,7 @@ export async function createOrder(
     );
   } catch (err) {
     // A concurrent request with the same key committed first: return its result.
-    if (isUniqueViolation(err, 'key')) {
+    if (isUniqueViolation(err)) {
       const again = await replayIdempotent(key, requestHash);
       if (again) return { replayed: true, ...again };
     }

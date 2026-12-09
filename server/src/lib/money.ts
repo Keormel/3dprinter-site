@@ -1,4 +1,4 @@
-import Decimal from 'decimal.js';
+import { Decimal } from 'decimal.js';
 
 /** Money helpers. All arithmetic uses decimal.js; values leave the API as strings ("45.00"). */
 export const D = Decimal.clone({ precision: 40, rounding: Decimal.ROUND_HALF_UP });

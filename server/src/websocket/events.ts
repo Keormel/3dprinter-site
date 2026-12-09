@@ -45,3 +45,12 @@ export async function publishOrderEvent(
   await publishEvent(event, payload);
   await publishEvent('dashboard.updated', { reason: event, orderId: payload.id ?? null });
 }
+
+/** Internal control messages (not forwarded to clients as-is). */
+export async function publishAdminRevoked(adminId: string): Promise<void> {
+  try {
+    await redis().publish(REALTIME_CHANNEL, JSON.stringify({ event: 'internal.admin.revoked', payload: { adminId }, at: new Date().toISOString() }));
+  } catch (err) {
+    logger.warn({ err: { message: (err as Error).message } }, 'Failed to publish admin revocation');
+  }
+}

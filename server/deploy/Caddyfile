@@ -1,0 +1,30 @@
+# Caddy obtains and renews the TLS certificate automatically (Let's Encrypt).
+{
+	email {$ACME_EMAIL}
+}
+
+{$API_DOMAIN} {
+	encode zstd gzip
+
+	# Upload bodies go directly to object storage, so the API only needs small bodies.
+	request_body {
+		max_size 1MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	# Socket.IO (WebSocket upgrade) and the REST API share the same upstream.
+	reverse_proxy api:4000 {
+		header_up X-Request-Id {http.request.uuid}
+		health_uri /health
+		health_interval 15s
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

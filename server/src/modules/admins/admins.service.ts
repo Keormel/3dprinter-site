@@ -6,6 +6,7 @@ import { audit } from '../audit/audit.service.js';
 import { hashPassword } from '../auth/password.js';
 import { revokeAllForAdmin, normalizeEmail } from '../auth/auth.service.js';
 import { permissionsOf } from '../../common/auth/permissions.js';
+import { publishAdminRevoked } from '../../websocket/events.js';
 import type { CreateAdminBody, UpdateAdminBody } from './admins.schemas.js';
 import type { Admin } from '../../generated/prisma/client.js';
 
@@ -85,7 +86,10 @@ export async function updateAdmin(id: string, body: z.output<typeof UpdateAdminB
       return a;
     });
     // Deactivation, role change or password reset ends existing sessions.
-    if (body.isActive === false || body.password || body.role) await revokeAllForAdmin(id);
+    if (body.isActive === false || body.password || body.role) {
+      await revokeAllForAdmin(id);
+      await publishAdminRevoked(id);
+    }
     return toAdminView(updated);
   } catch (err) {
     if (isUniqueViolation(err)) throw Errors.conflict('ADMIN_EXISTS', 'Telegram ID is already linked to another admin');

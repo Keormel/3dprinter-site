@@ -3,7 +3,7 @@ import { PERMISSIONS } from '../../common/auth/permissions.js';
 
 export const LoginBody = z
   .strictObject({
-    email: z.email().max(254).openapi({ example: 'owner@example.com' }),
+    email: z.string().trim().toLowerCase().pipe(z.email().max(254)).openapi({ example: 'owner@example.com' }),
     password: z.string().min(1).max(128).openapi({ example: 'correct horse battery staple' }),
   })
   .openapi('LoginRequest');
