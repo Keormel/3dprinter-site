@@ -1,7 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
+import { motion } from 'framer-motion';
 import { api } from '../api';
 import { POST_PROCESSING_LABELS, QUALITY_LABELS, STATUS_TONE, fileSize, formatDate, formatDateTime } from '../format';
 import { ErrorState, Loading } from '../ui';
+
+const ease = [0.16, 1, 0.3, 1] as const;
+
+const cardVariant = {
+  initial: { opacity: 0, y: 20 },
+  animate: { opacity: 1, y: 0, transition: { duration: 0.5, ease } },
+};
 
 export function OrderDetailPage({ orderRef }: { orderRef: string }) {
   const q = useQuery({ queryKey: ['order', orderRef], queryFn: () => api.order(orderRef), refetchInterval: 30_000 });
@@ -13,77 +21,155 @@ export function OrderDetailPage({ orderRef }: { orderRef: string }) {
 
   return (
     <section>
-      <div className="detail-head">
-        <h1 className="page-title mono">#{o.orderNumber}</h1>
-        <span className={`badge badge-${STATUS_TONE[o.status]}`}>{o.statusLabel.en}</span>
-      </div>
-      <p className="muted small">Created {formatDate(o.createdAt)} · via {o.source === 'TELEGRAM' ? 'Telegram' : 'Website'}</p>
+      <motion.div
+        className="detail-head"
+        initial={{ opacity: 0, y: -10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.5, ease }}
+      >
+        <div>
+          <div className="section-label">Заказ</div>
+          <h1 className="page-title mono">#{o.orderNumber}</h1>
+        </div>
+        <motion.span
+          className={`badge badge-${STATUS_TONE[o.status]}`}
+          initial={{ opacity: 0, scale: 0.8 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ delay: 0.2, duration: 0.4, ease }}
+        >
+          {o.statusLabel.en}
+        </motion.span>
+      </motion.div>
 
-      <div className="card">
-        <h2 className="card-title">Tracking</h2>
+      <motion.p
+        className="muted small mono"
+        style={{ marginBottom: 20 }}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ delay: 0.15, duration: 0.4 }}
+      >
+        {formatDate(o.createdAt)} · {o.source === 'TELEGRAM' ? 'Telegram' : 'Сайт'}
+      </motion.p>
+
+      <motion.div
+        className="card"
+        variants={cardVariant}
+        initial="initial"
+        animate="animate"
+        transition={{ delay: 0.1 }}
+      >
+        <h2 className="card-title">Отслеживание</h2>
         <ol className="timeline">
-          {o.timeline.map((step) => {
+          {o.timeline.map((step, idx) => {
             const at = o.history.find((h) => h.status === step.status)?.at;
             return (
-              <li key={step.status} className={`step step-${step.state}`}>
-                <span className="dot" aria-hidden />
+              <motion.li
+                key={step.status}
+                className={`step step-${step.state}`}
+                initial={{ opacity: 0, x: -12 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ delay: 0.2 + idx * 0.08, duration: 0.4, ease }}
+              >
+                <motion.span
+                  className="dot"
+                  aria-hidden
+                  initial={{ scale: 0 }}
+                  animate={{ scale: 1 }}
+                  transition={{ delay: 0.25 + idx * 0.08, duration: 0.3, type: 'spring', stiffness: 400, damping: 25 }}
+                />
                 <div>
                   <div className="step-label">{step.label.en}</div>
-                  {at && step.state !== 'pending' ? <div className="muted small">{formatDateTime(at)}</div> : null}
+                  {at && step.state !== 'pending' ? <div className="muted small mono">{formatDateTime(at)}</div> : null}
                 </div>
-              </li>
+              </motion.li>
             );
           })}
           {cancelled ? (
-            <li className="step step-cancelled">
-              <span className="dot" aria-hidden />
+            <motion.li
+              className="step step-cancelled"
+              initial={{ opacity: 0, x: -12 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ delay: 0.2 + o.timeline.length * 0.08, duration: 0.4, ease }}
+            >
+              <motion.span
+                className="dot"
+                aria-hidden
+                initial={{ scale: 0 }}
+                animate={{ scale: 1 }}
+                transition={{ delay: 0.25 + o.timeline.length * 0.08, duration: 0.3, type: 'spring', stiffness: 400, damping: 25 }}
+              />
               <div>
-                <div className="step-label">Cancelled</div>
-                {o.history.at(-1) ? <div className="muted small">{formatDateTime(o.history.at(-1)!.at)}</div> : null}
+                <div className="step-label">Отменён</div>
+                {o.history.at(-1) ? <div className="muted small mono">{formatDateTime(o.history.at(-1)!.at)}</div> : null}
               </div>
-            </li>
+            </motion.li>
           ) : null}
         </ol>
-      </div>
+      </motion.div>
 
-      <div className="card">
-        <h2 className="card-title">Print details</h2>
+      <motion.div
+        className="card"
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.25, duration: 0.5, ease }}
+      >
+        <h2 className="card-title">Параметры печати</h2>
         {o.items.map((i, idx) => (
           <dl key={idx} className="kv">
-            <dt>Material</dt><dd>{i.material}</dd>
-            <dt>Color</dt><dd>{i.color}</dd>
-            <dt>Quantity</dt><dd>{i.quantity}</dd>
-            <dt>Quality</dt><dd>{QUALITY_LABELS[i.printQuality] ?? i.printQuality} · {i.layerHeight} mm</dd>
-            <dt>Infill</dt><dd>{i.infillPercentage}%</dd>
+            <dt>Материал</dt><dd>{i.material}</dd>
+            <dt>Цвет</dt><dd>{i.color}</dd>
+            <dt>Количество</dt><dd>{i.quantity}</dd>
+            <dt>Качество</dt><dd>{QUALITY_LABELS[i.printQuality] ?? i.printQuality} · {i.layerHeight} мм</dd>
+            <dt>Заполнение</dt><dd>{i.infillPercentage}%</dd>
             {i.postProcessing.length ? (
               <>
-                <dt>Post-processing</dt>
+                <dt>Постобработка</dt>
                 <dd>{i.postProcessing.map((p) => POST_PROCESSING_LABELS[p] ?? p).join(', ')}</dd>
               </>
             ) : null}
           </dl>
         ))}
-      </div>
+      </motion.div>
 
       {o.files.length ? (
-        <div className="card">
-          <h2 className="card-title">Files</h2>
+        <motion.div
+          className="card"
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.35, duration: 0.5, ease }}
+        >
+          <h2 className="card-title">Файлы</h2>
           <ul className="files">
             {o.files.map((f, i) => (
-              <li key={i}><span className="mono">{f.name}</span><span className="muted small">{fileSize(f.size)}</span></li>
+              <li key={i}>
+                <span className="mono small">{f.name}</span>
+                <span className="muted small mono">{fileSize(f.size)}</span>
+              </li>
             ))}
           </ul>
-        </div>
+        </motion.div>
       ) : null}
 
       {o.comment ? (
-        <div className="card">
-          <h2 className="card-title">Your comment</h2>
-          <p className="pre">{o.comment}</p>
-        </div>
+        <motion.div
+          className="card"
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.4, duration: 0.5, ease }}
+        >
+          <h2 className="card-title">Ваш комментарий</h2>
+          <p className="pre" style={{ color: 'var(--mist)', fontSize: '0.88rem' }}>{o.comment}</p>
+        </motion.div>
       ) : null}
 
-      <p className="muted small center">Our team reviews every model and contacts you in Telegram.</p>
+      <motion.p
+        className="page-footer-hint"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ delay: 0.6, duration: 0.5 }}
+      >
+        Наша команда проверит модель и свяжется с вами в Telegram
+      </motion.p>
     </section>
   );
 }

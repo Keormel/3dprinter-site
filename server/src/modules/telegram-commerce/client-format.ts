@@ -2,10 +2,8 @@ import { InlineKeyboard } from 'grammy';
 import { miniAppUrl } from '../../config/env.js';
 import type { OrderStatus } from '../../generated/prisma/enums.js';
 import { buildTimeline, PUBLIC_STATUS_LABELS } from '../orders/order-status.js';
-import { QUALITY_LAYER_HEIGHT, POST_PROCESSING_OPTIONS } from '../orders/order-items.js';
 import { escapeHtml, fileSize, formatDate } from '../telegram/format.js';
 import type { ClientOrder } from './client-orders.service.js';
-import type { DraftData } from './session.service.js';
 
 /**
  * Messages for Telegram clients (HTML). Only public data: statuses, the client's own
@@ -23,39 +21,6 @@ export function timelineLines(status: OrderStatus, reached: OrderStatus[]): stri
   if (status === 'CANCELLED') lines.push('✕ Cancelled');
   return lines;
 }
-
-export function welcomeText(brand: string): string {
-  return [
-    `👋 Welcome to <b>${escapeHtml(brand)}</b>`,
-    '',
-    '<b>3D Printing Studio</b>',
-    'Turn your ideas into physical objects.',
-    '',
-    'Choose an action:',
-  ].join('\n');
-}
-
-/** Stateless menu callbacks: "m:<action>[:<arg>]". */
-export function mainMenuKeyboard(): InlineKeyboard {
-  return new InlineKeyboard()
-    .text('🖨 Order 3D Print', 'm:order')
-    .row()
-    .text('📦 My Orders', 'm:orders')
-    .row()
-    .text('ℹ️ About', 'm:about')
-    .text('💬 Support', 'm:support');
-}
-
-export const CLIENT_HELP = [
-  '<b>How to order</b>',
-  '1. Press 🖨 <b>Order 3D Print</b>',
-  '2. Send your 3D model as a file (STL, 3MF, OBJ, STEP, STP)',
-  '3. Choose material, color and print settings',
-  '4. Confirm — our team reviews the model and contacts you here',
-  '',
-  '/start — main menu',
-  '/cancel — cancel the current order draft',
-].join('\n');
 
 export function trackKeyboard(orderNumber: number): InlineKeyboard {
   const kb = new InlineKeyboard().text('📦 Track My Order', `m:track:${orderNumber}`);
@@ -113,23 +78,3 @@ export function formatOrderList(orders: ClientOrder[], total: number, timeZone?:
   return ['📦 <b>My Orders</b>', '', ...lines, ...(total > orders.length ? ['', `Showing the latest ${orders.length} of ${total}.`] : [])].join('\n');
 }
 
-export function formatDraftSummary(d: DraftData, contact: { name: string; email: string | null; phone: string | null }): string {
-  const quality = d.printQuality ?? 'STANDARD';
-  const post = (d.postProcessing ?? []).map((p) => POST_PROCESSING_OPTIONS[p] ?? p);
-  return [
-    '🧾 <b>ORDER SUMMARY</b>',
-    '',
-    `Model: ${d.file ? `${escapeHtml(d.file.name)} (${fileSize(d.file.size)})` : '—'}`,
-    `Material: ${escapeHtml(d.material?.name ?? '—')}`,
-    `Color: ${escapeHtml(d.color?.name ?? '—')}`,
-    `Quantity: ${d.quantity ?? 1}`,
-    `Quality: ${QUALITY_LABELS[quality]} · ${QUALITY_LAYER_HEIGHT[quality]}mm`,
-    `Infill: ${d.infillPercentage ?? 20}%`,
-    `Post-processing: ${post.length ? escapeHtml(post.join(', ')) : '—'}`,
-    `Comment: ${d.comment ? escapeHtml(d.comment.slice(0, 500)) : '—'}`,
-    '',
-    `Contact: ${[contact.name, contact.email, contact.phone].filter(Boolean).map(escapeHtml).join(' · ')}`,
-    '',
-    '💬 After you submit, our team reviews the model and contacts you here in Telegram.',
-  ].join('\n');
-}

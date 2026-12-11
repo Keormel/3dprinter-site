@@ -10,9 +10,8 @@ import { ACTIVE_STATUSES, ORDER_STATUSES, STATUS_TRANSITIONS } from '../orders/o
 import { getDashboard } from '../analytics/analytics.service.js';
 import { getSettings } from '../settings/settings.service.js';
 import {
-  cancelDraft, createCommerceComposer, logDownloadFailure, showMyOrders, showOwnOrder, showWelcome, TELEGRAM_DOWNLOAD_LIMIT,
+  createCommerceComposer, showMyOrders, showOwnOrder, showWelcome,
 } from '../telegram-commerce/commerce.bot.js';
-import { CLIENT_HELP } from '../telegram-commerce/client-format.js';
 import { ensureTelegramUser } from '../telegram-commerce/telegram-users.service.js';
 import type { BotContext } from './context.js';
 import { escapeHtml, formatContact, formatOrderDetails, orderKeyboard, SOURCE_LABELS, STATUS_LABELS } from './format.js';
@@ -32,8 +31,6 @@ export interface BotOptions {
   adminIds: bigint[];
   /** Pre-set bot identity (skips getMe; used in tests). */
   botInfo?: BotInfo;
-  /** Downloads a file sent to the bot. Defaults to the Bot API file endpoint. */
-  downloadFile?: (fileId: string) => Promise<Buffer>;
 }
 
 const orderInclude = {
@@ -94,28 +91,6 @@ async function handleBotError(err: BotError<BotContext>): Promise<void> {
   }
   logger.error({ err: e, updateId: err.ctx.update.update_id }, 'Telegram bot handler error');
   await err.ctx.reply('⚠️ Something went wrong. Your progress is saved — please try again or press /start.').catch(() => undefined);
-}
-
-/** Downloads a file through the Bot API. The token-bearing URL is never logged. */
-function botApiDownloader(bot: Bot<BotContext>, token: string) {
-  return async (fileId: string): Promise<Buffer> => {
-    try {
-      const file = await bot.api.getFile(fileId);
-      if (!file.file_path) throw new Error('Telegram returned no file path');
-      if (file.file_size && file.file_size > TELEGRAM_DOWNLOAD_LIMIT) {
-        throw new AppError(422, 'FILE_TOO_LARGE', 'File is too large to be received through Telegram');
-      }
-      const res = await fetch(`https://api.telegram.org/file/bot${token}/${file.file_path}`, { signal: AbortSignal.timeout(120_000) });
-      if (!res.ok) throw new Error(`Telegram file download failed with HTTP ${res.status}`);
-      const buffer = Buffer.from(await res.arrayBuffer());
-      if (buffer.length > TELEGRAM_DOWNLOAD_LIMIT) throw new AppError(422, 'FILE_TOO_LARGE', 'File is too large');
-      return buffer;
-    } catch (err) {
-      if (err instanceof AppError) throw err;
-      logDownloadFailure(err, fileId);
-      throw new AppError(502, 'TELEGRAM_DOWNLOAD_FAILED', 'Could not download the file from Telegram, please send it again');
-    }
-  };
 }
 
 export function createBot(token: string, options: BotOptions): Bot<BotContext> {
@@ -181,10 +156,9 @@ export function createBot(token: string, options: BotOptions): Bot<BotContext> {
     if (ctx.chat.type !== 'private') return reply(ctx, 'Please open a private chat with me to place an order.');
     return showWelcome(ctx);
   });
-  handlers.command('help', (ctx) => reply(ctx, ctx.actor ? ADMIN_HELP : CLIENT_HELP));
-  handlers.command('cancel', withClient, async (ctx) => {
-    if (ctx.chat.type !== 'private') return;
-    return cancelDraft(ctx);
+  handlers.command('help', (ctx) => {
+    if (ctx.actor) return reply(ctx, ADMIN_HELP);
+    return showWelcome(ctx);
   });
 
   // /orders and /order N: admins see all orders, clients see their own.
@@ -279,8 +253,8 @@ export function createBot(token: string, options: BotOptions): Bot<BotContext> {
     }
   });
 
-  // ── Client side (private chats): menu, ordering flow, files ──
-  handlers.use(createCommerceComposer({ downloadFile: options.downloadFile ?? botApiDownloader(bot, token) }));
+  // ── Client side (private chats): menu, Mini App redirect ──
+  handlers.use(createCommerceComposer());
 
   // ── Fallback for admins outside a client dialogue ──
   handlers.on('message:text', async (ctx) => {
@@ -293,9 +267,8 @@ export function createBot(token: string, options: BotOptions): Bot<BotContext> {
 }
 
 export const BOT_COMMANDS = [
-  { command: 'start', description: 'Main menu' },
+  { command: 'start', description: 'Open shop' },
   { command: 'orders', description: 'My orders' },
-  { command: 'cancel', description: 'Cancel the current order draft' },
   { command: 'help', description: 'Help' },
 ];
 

@@ -8,6 +8,7 @@ import {
   cleanText, ClientInput, CreateOrderResponse, IdempotencyHeaders, OrderSourceEnum, OrderStatusEnum, PublicOrder,
 } from '../orders/orders.schemas.js';
 import { FileRef } from '../uploads/uploads.schemas.js';
+import { getSettings } from '../settings/settings.service.js';
 import { authenticateInitData, requireTelegramUser } from './miniapp-auth.js';
 import { createTelegramOrder, getOwnOrder, listOwnOrders } from './client-orders.service.js';
 import { updateTelegramProfile, type TelegramUserWithClient } from './telegram-users.service.js';
@@ -92,6 +93,20 @@ doc({
 
 doc({ method: 'get', path: '/api/v1/telegram/me', tag, auth: 'miniapp', summary: 'My Telegram profile', response: TelegramProfile });
 
+const ShopConfig = z
+  .object({
+    acceptingOrders: z.boolean(),
+    allowedExtensions: z.array(z.string()),
+    maxFileSizeMb: z.number().int(),
+    maxItemsPerOrder: z.number().int(),
+    maxQuantityPerItem: z.number().int(),
+    companyName: z.string(),
+    supportTelegram: z.string().nullable(),
+  })
+  .openapi('TelegramShopConfig');
+
+doc({ method: 'get', path: '/api/v1/telegram/config', tag, auth: 'miniapp', summary: 'Shop configuration for the Mini App', response: ShopConfig });
+
 // ───────────── Router ─────────────
 
 function toProfile(u: TelegramUserWithClient) {
@@ -150,6 +165,19 @@ export function telegramRouter(): Router {
 
   router.get('/me', requireTelegramUser, (req, res) => {
     ok(res, toProfile(req.telegramUser!));
+  });
+
+  router.get('/config', requireTelegramUser, async (_req, res) => {
+    const settings = await getSettings();
+    ok(res, {
+      acceptingOrders: settings.orders.acceptingOrders,
+      allowedExtensions: settings.orders.allowedExtensions,
+      maxFileSizeMb: settings.orders.maxFileSizeMb,
+      maxItemsPerOrder: settings.orders.maxItemsPerOrder,
+      maxQuantityPerItem: settings.orders.maxQuantityPerItem,
+      companyName: settings.business.companyName,
+      supportTelegram: settings.business.supportTelegram,
+    });
   });
 
   return router;
